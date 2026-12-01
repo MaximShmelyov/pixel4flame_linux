@@ -1,0 +1,7 @@
+# pmaports base that pmaports-overlay is applied on top of.
+# branch/commit: the channel the image is built for (stable v26.06, Alpine 3.24)
+# main_commit:   a main-branch commit; pmbootstrap reads channels.cfg from
+#                origin/main, which stable branches do not carry
+branch=v26.06
+commit=b72b1699328f7ecb9aa171e29b755d5f02875e76
+main_commit=5832e3453ab7ec4483b1f6c6479b5bd45985e4d7

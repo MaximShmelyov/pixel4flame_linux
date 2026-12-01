@@ -1,0 +1,153 @@
+# SPDX-License-Identifier: MIT
+name: build
+
+# Every public artifact comes from this workflow: the flame-* packages,
+# U-Boot, the kernel, the generic image, a signed apk repository, the GPL
+# sources and SHA256SUMS. Manual runs keep the result as a workflow artifact; a version
+# tag (v*) also creates a draft release, published by hand after review.
+#
+# Signing: secrets ABUILD_PRIVKEY (PEM) and ABUILD_KEY_NAME (file name,
+# e.g. pixel4flame-1a2b3c4d.rsa). Without them the packages get a throwaway
+# key and the build is for testing only.
+on:
+  workflow_dispatch:
+    inputs:
+      ccache:
+        description: "Use the kernel ccache (off: a clean build, as for tags)"
+        type: boolean
+        default: true
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PMBOOTSTRAP_REF: "3.12.1"
+  PMB_DIR: ${{ github.workspace }}/../pmbootstrap
+  PMAPORTS_DIR: ${{ github.workspace }}/../pmaports
+  PMB_WORK: /mnt/pmbootstrap
+  OUT_DIR: ${{ github.workspace }}/out
+  DIST_DIR: ${{ github.workspace }}/dist
+  # Release builds (tags) run without ccache. In preprocessor mode ccache
+  # takes an object as a hit when only stripped parts of a header changed
+  # (comments, #ifdef'd code), and the object brings the old header's MD5
+  # in its DWARF line table: the vmlinux build-id then depends on the cache
+  # history. Manual test builds keep the cache for speed unless the ccache
+  # input is off.
+  PMB_CCACHE: ${{ (startsWith(github.ref, 'refs/tags/') || inputs.ccache == false) && '0' || '1' }}
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 330
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Prepare host
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends device-tree-compiler openssl e2fsprogs xz-utils
+          # The kernel build with DEBUG_INFO needs ~20 GB: drop unused
+          # preinstalled toolchains and keep the pmbootstrap work dir on /mnt
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+            /opt/hostedtoolcache/CodeQL
+          sudo mkdir -p "$PMB_WORK"
+          sudo chown "$(id -u):$(id -g)" "$PMB_WORK"
+          df -h / /mnt
+          nproc
+
+      # ccache of the kernel build; pmbootstrap uses it as uid 12345
+      - name: Restore ccache
+        id: ccache
+        if: env.PMB_CCACHE == '1'
+        uses: actions/cache/restore@v4
+        with:
+          path: /mnt/pmbootstrap/cache_ccache_x86_64
+          key: ccache-${{ hashFiles('pmaports-overlay/device/testing/**') }}
+          restore-keys: ccache-
+
+      - name: Hand ccache to the build user
+        run: |
+          if [ -d "$PMB_WORK/cache_ccache_x86_64" ]; then
+            sudo chown -R 12345:12345 "$PMB_WORK/cache_ccache_x86_64"
+          fi
+
+      - name: Signing key
+        env:
+          ABUILD_PRIVKEY: ${{ secrets.ABUILD_PRIVKEY }}
+          ABUILD_KEY_NAME: ${{ secrets.ABUILD_KEY_NAME }}
+        run: sh ci/setup-signing-key.sh
+
+      - name: Build flame-* packages
+        run: |
+          for p in flame-server-config flame-docker; do
+            sh ci/build-package.sh "$p"
+          done
+
+      - name: Build U-Boot
+        run: sh ci/build-uboot.sh
+
+      - name: Build and verify the kernel
+        run: sh ci/build-kernel.sh
+
+      - name: Build the generic image
+        run: sh ci/build-image.sh
+
+      - name: Collect release files
+        run: sh ci/collect-release.sh
+
+      - name: Upload release files
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ github.sha }}
+          path: dist/
+          retention-days: 30
+          if-no-files-found: error
+
+      - name: Make ccache readable for saving
+        if: always() && env.PMB_CCACHE == '1' && steps.ccache.outputs.cache-hit != 'true'
+        run: sudo chown -R "$(id -u):$(id -g)" "$PMB_WORK/cache_ccache_x86_64" 2>/dev/null || true
+
+      - name: Save ccache
+        if: always() && env.PMB_CCACHE == '1' && steps.ccache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: /mnt/pmbootstrap/cache_ccache_x86_64
+          key: ccache-${{ hashFiles('pmaports-overlay/device/testing/**') }}
+
+      - name: Upload build log on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pmbootstrap-log-${{ github.sha }}
+          path: ${{ env.PMB_WORK }}/log.txt
+          if-no-files-found: ignore
+
+  release:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-${{ github.sha }}
+          path: dist
+
+      - name: Draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          cd dist
+          # Release assets are flat: the files of the apk repository are
+          # attached here and published as a repository separately
+          find . -type f | sort > ../assets.txt
+          xargs gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --draft \
+            --title "$TAG" --notes-file SOURCES.md < ../assets.txt

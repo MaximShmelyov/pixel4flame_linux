@@ -1,0 +1,20 @@
+#!/sbin/openrc-run
+# SPDX-License-Identifier: MIT
+# Confirm or reject a pending flame-boot kernel trial once the system is up.
+# One-shot: with a trial pending, "flame-boot bless" runs in the background
+# (it waits up to BLESS_TIMEOUT seconds for sshd and WiFi), so the boot does
+# not wait for it and the service is not reported as crashed when it ends.
+
+description="Bless a healthy trial kernel or report a failed one"
+
+depend() {
+	after sshd iwd networking
+}
+
+start() {
+	[ -e /var/lib/flame-boot/trial ] || return 0
+	ebegin "Checking the flame-boot kernel trial in the background"
+	( /usr/sbin/flame-boot bless "${BLESS_TIMEOUT:-300}" \
+		</dev/null >/dev/null 2>&1 & )
+	eend 0
+}

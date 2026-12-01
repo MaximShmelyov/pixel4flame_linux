@@ -1,0 +1,50 @@
+From 9b902df0d65fcd36bc41ac0d75f72fe08afffb81 Mon Sep 17 00:00:00 2001
+From: Maxim Shmelov <44088735+MaximShmelyov@users.noreply.github.com>
+Date: Sun, 22 Nov 2026 23:04:11 +0000
+Subject: [PATCH] usb: typec: qcom-pmic-typec: really open CC on a port reset
+
+set_cc(TYPEC_CC_OPEN) only selects the 80 uA Rp current source; the
+Type-C block keeps presenting Rd (or Rp), so the partner never sees a
+detach when tcpm runs PORT_RESET (ERROR_RECOVERY, port_type changes and
+the reset at registration).
+
+On google-flame this matters for a USB-C hub with PD pass-through: the
+hub keeps its bridge powered across a phone reboot, never sees a
+disconnect and leaves the SuperSpeed link down (USB 2 only) until the
+cable is replugged.
+
+Write TYPEC_DISABLE_CMD for TYPEC_CC_OPEN; start_toggling() enables the
+block again when tcpm leaves PORT_RESET_WAIT_OFF.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ drivers/usb/typec/tcpm/qcom/qcom_pmic_typec_port.c | 13 +++++++++++++
+ 1 file changed, 13 insertions(+)
+
+diff --git a/drivers/usb/typec/tcpm/qcom/qcom_pmic_typec_port.c b/drivers/usb/typec/tcpm/qcom/qcom_pmic_typec_port.c
+index 8051eaa46991..d5d01febce4f 100644
+--- a/drivers/usb/typec/tcpm/qcom/qcom_pmic_typec_port.c
++++ b/drivers/usb/typec/tcpm/qcom/qcom_pmic_typec_port.c
+@@ -507,6 +507,19 @@ static int qcom_pmic_typec_port_set_cc(struct tcpc_dev *tcpc,
+ 			goto done;
+ 	}
+ 
++	/*
++	 * Rp at 80 uA is not "open": the partner keeps seeing a connection
++	 * and a tcpm port reset never looks like a detach to it. Disable the
++	 * Type-C block instead; start_toggling() enables it again.
++	 */
++	if (cc == TYPEC_CC_OPEN) {
++		ret = regmap_write(pmic_typec_port->regmap,
++				   pmic_typec_port->base + TYPEC_MODE_CFG_REG,
++				   TYPEC_DISABLE_CMD);
++		if (ret)
++			goto done;
++	}
++
+ 	pmic_typec_port->cc = cc;
+ 	qcom_pmic_set_cc_debounce(pmic_typec_port);
+ 	ret = 0;
+-- 
+2.45.1.windows.1
+

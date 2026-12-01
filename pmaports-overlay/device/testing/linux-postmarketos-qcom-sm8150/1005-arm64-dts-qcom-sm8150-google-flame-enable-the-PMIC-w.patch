@@ -1,0 +1,40 @@
+From 53556ebeb14e5db15cff68e5cbe7ca78a00e3954 Mon Sep 17 00:00:00 2001
+From: Maxim Shmelov <44088735+MaximShmelyov@users.noreply.github.com>
+Date: Sat, 21 Nov 2026 16:57:23 +0000
+Subject: [PATCH] arm64: dts: qcom: sm8150-google-flame: enable the PMIC
+ watchdog
+
+The PM8150 PON block (gen2 primary) has the PMIC watchdog at the same
+offsets as PM8916 (S1/S2 timers 0x54/0x55, S2 control 0x56/0x57, pet
+0x58), so pm8916_wdt drives it. It resets the board from the PMIC,
+independent of the SoC, which covers hangs the APSS watchdog misses.
+---
+ arch/arm64/boot/dts/qcom/sm8150-google-flame.dts | 12 ++++++++++++
+ 1 file changed, 12 insertions(+)
+
+diff --git a/arch/arm64/boot/dts/qcom/sm8150-google-flame.dts b/arch/arm64/boot/dts/qcom/sm8150-google-flame.dts
+index 1d7887e16ca1..6ef21d355873 100644
+--- a/arch/arm64/boot/dts/qcom/sm8150-google-flame.dts
++++ b/arch/arm64/boot/dts/qcom/sm8150-google-flame.dts
+@@ -1229,6 +1229,18 @@
+ &pon {
+ 	mode-bootloader = <0x2>;
+ 	mode-recovery = <0x1>;
++
++	/*
++	 * PMIC watchdog in the PM8150 PON block (gen2 primary, same
++	 * 0x54-0x58 register layout as PM8916). It resets the board from
++	 * the PMIC, independent of the SoC, for hangs the APSS watchdog
++	 * does not catch.
++	 */
++	pon_wdt: watchdog {
++		compatible = "qcom,pm8916-wdt";
++		interrupts = <0x0 0x8 6 IRQ_TYPE_EDGE_RISING>;
++		timeout-sec = <60>;
++	};
+ };
+ 
+ &pon_pwrkey {
+-- 
+2.45.1.windows.1
+

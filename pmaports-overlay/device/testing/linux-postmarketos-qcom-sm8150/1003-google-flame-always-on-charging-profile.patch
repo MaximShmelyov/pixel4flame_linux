@@ -1,0 +1,46 @@
+From b7bd7e178c10e565c6fa99392e3d993662d1f78d Mon Sep 17 00:00:00 2001
+From: Maxim Shmelov <44088735+MaximShmelyov@users.noreply.github.com>
+Date: Fri, 20 Nov 2026 09:48:15 +0000
+Subject: [PATCH 1003/1003] arm64: dts: qcom: sm8150-google-flame: add an
+ always-on charging profile
+
+The phone is used as a permanently powered server. Program a 4.15 V CV
+target (about 75 % state of charge) and a 1 A fast charge current
+instead of charging the 4.4 V cell to full. With the SMB5 scale this is
+FV selector 55 (3.6 V + 55 * 10 mV) and FCC selector 20 (20 * 50 mA).
+
+For reference, the stock TP1A.221005.002.B2 device tree (dtbo entry
+"Google Inc. MSM sm8150 Flame") uses google,fv-max-uv = 4400000,
+google,fcc-max-ua = 2800000, and its battery defender holds long
+plugged-in periods at about 4.25 V.
+
+Requires the qcom_smbx SMB5 scaling fix: the unpatched driver ignores
+constant-charge-voltage-max-microvolt and programs about 4.82 V from
+voltage-max-design-microvolt.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ arch/arm64/boot/dts/qcom/sm8150-google-flame.dts | 9 +++++++++
+ 1 file changed, 9 insertions(+)
+
+diff --git a/arch/arm64/boot/dts/qcom/sm8150-google-flame.dts b/arch/arm64/boot/dts/qcom/sm8150-google-flame.dts
+index 2318a43af2e5..1d7887e16ca1 100644
+--- a/arch/arm64/boot/dts/qcom/sm8150-google-flame.dts
++++ b/arch/arm64/boot/dts/qcom/sm8150-google-flame.dts
+@@ -343,7 +343,16 @@
+ 		charge-full-design-microamp-hours = <2800000>;
+ 		energy-full-design-microwatt-hours = <10780000>;
+ 		voltage-min-design-microvolt = <3850000>;
++		/* Stock google,fv-max-uv; the cell's design maximum */
+ 		voltage-max-design-microvolt = <4400000>;
++		/*
++		 * Always-on server profile: hold the cell at a ~75 % CV target
++		 * and charge at ~0.36C. Stock firmware allows 4.40 V and up to
++		 * 2.8 A (google,fcc-max-ua), and its battery defender already
++		 * caps long plugged-in periods at ~4.25 V.
++		 */
++		constant-charge-voltage-max-microvolt = <4150000>;
++		constant-charge-current-max-microamp = <1000000>;
+ 	};
+ };
+ 

@@ -1,0 +1,172 @@
+# Fork of pmaports device/testing/linux-postmarketos-qcom-sm8150 for the
+# pixel4flame_linux headless server build (google-flame). Upstream base:
+# pmaports main 5832e3453, package 7.0.0-r3; built on the v26.06 channel
+# (see ../../../pmaports.pin), so modules go to /lib/modules like v26.06.
+# Local changes: patches 1001 and up (docs/kernel-patches.md) and
+# server.config, merged in prepare().
+# pkgrel starts at 100 so local builds always win over the binary repo.
+# Since r103 the kernel release carries pkgrel (7.0.0-sm8150-r103), so each
+# build has its own /lib/modules and flame-boot's fallback keeps its modules.
+#
+# Co-Maintainer: Viola Guerrera <guerrera.nicola@gmail.com>
+maintainer="Pan Ortiz <panjeoc@proton.me>"
+_flavor="postmarketos-qcom-sm8150"
+pkgname=linux-$_flavor
+pkgver=7.0.0
+pkgrel=119
+pkgdesc="Mainline Kernel fork for SM8150 devices (pixel4flame_linux server build)"
+arch="aarch64"
+_carch="arm64"
+url="https://gitlab.postmarketos.org/soc/qualcomm-sm8150/linux"
+license="GPL-2.0-only"
+options="!strip !check !tracedeps
+	pmb:cross-native
+	pmb:kconfigcheck-nftables
+	"
+makedepends="
+	bison
+	clang
+	elfutils-dev
+	findutils
+	flex
+	linux-headers
+	lld
+	llvm
+	openssl-dev
+	pahole
+	perl
+	postmarketos-installkernel
+	python3
+	"
+
+_tag="v$pkgver-sm8150"
+
+# Source
+source="
+	linux-$_tag.tar.gz::$url/-/archive/$_tag/linux-$_tag.tar.gz
+	config-$_flavor.$arch
+	server.config
+	0001-enable-ufs.patch
+	0002-libbpf-Fix-UAF-in-strset__add_str.patch
+	0003-xiaomi-vayu-fix-otg.patch
+	1001-qcom_smbx-fix-SMB5-register-scaling.patch
+	1002-qcom_smbx-expose-charge-control-properties.patch
+	1003-google-flame-always-on-charging-profile.patch
+	1004-qcom_smbx-decode-SMB5-charger-status.patch
+	1005-arm64-dts-qcom-sm8150-google-flame-enable-the-PMIC-w.patch
+	1006-arm64-dts-qcom-sm8150-google-flame-make-the-Type-C-p.patch
+	1007-arm64-dts-qcom-sm8150-google-flame-enable-USB-3-QMP-.patch
+	1008-usb-dwc3-core-skip-LLUCTL-outside-the-mapped-registe.patch
+	1009-usb-typec-qcom-pmic-typec-really-open-CC-on-a-port-r.patch
+	1010-arm64-dts-qcom-sm8150-google-flame-map-LLUCTL-so-dwc.patch
+	1011-usb-dwc3-take-the-gadget-pull-up-off-while-no-partne.patch
+"
+builddir="$srcdir/linux-$_tag"
+
+prepare() {
+	default_prepare
+	cp "$srcdir/config-$_flavor.$arch" .config
+
+	# Server options on top of the pmaports config
+	./scripts/kconfig/merge_config.sh -m .config "$srcdir/server.config"
+	# One module tree per package release: a fallback kernel kept by
+	# flame-boot must never load the modules of another build
+	# (sed, not scripts/config: that one needs bash, absent in the chroot)
+	sed -i "s/^CONFIG_LOCALVERSION=.*/CONFIG_LOCALVERSION=\"-sm8150-r$pkgrel\"/" .config
+	make ARCH="$_carch" LLVM=1 olddefconfig
+	grep -qx "CONFIG_LOCALVERSION=\"-sm8150-r$pkgrel\"" .config || {
+		error "LOCALVERSION not applied"
+		return 1
+	}
+
+	# Fail if kconfig silently dropped any requested option
+	local opt missing=0
+	while IFS= read -r opt; do
+		case "$opt" in
+		CONFIG_*|"# CONFIG_"*" is not set") ;;
+		*) continue ;;
+		esac
+		if ! grep -qxF "$opt" .config; then
+			error "kconfig dropped: $opt"
+			missing=1
+		fi
+	done < "$srcdir/server.config"
+	[ "$missing" = 0 ] || return 1
+}
+
+build() {
+	unset LDFLAGS
+	# Reproducible: the date comes from SOURCE_DATE_EPOCH (set by abuild) in
+	# a form busybox date can parse back (usr/gen_initramfs.sh), user and
+	# host are fixed. A fixed hash seed, because the msm register header
+	# generator walks a Python set (gen_header.py, dump_reg_usages): with a
+	# random seed a6xx.xml.h changes order, and with it the source checksum
+	# in the DWARF line table and the vmlinux build-id
+	PYTHONHASHSEED=0 make ARCH="$_carch" LLVM=1 \
+		KBUILD_BUILD_VERSION="$((pkgrel + 1 ))-$_flavor" \
+		KBUILD_BUILD_TIMESTAMP="$(date -u -d "@$SOURCE_DATE_EPOCH" '+%Y-%m-%d %H:%M:%S')" \
+		KBUILD_BUILD_USER=pmos KBUILD_BUILD_HOST=pmbootstrap
+}
+
+package() {
+	if [ -e "$builddir/arch/$_carch/boot/vmlinuz.efi" ]; then
+		# ZBOOT EFI decompressor for EFI booting
+		install -Dm644 "$builddir/arch/$_carch/boot/vmlinuz.efi" \
+			"$pkgdir/boot/linux.efi"
+
+		# Old GZIP'd kernel image for boot.img compatibility
+		install -Dm644 "$builddir/arch/$_carch/boot/vmlinuz" \
+			"$pkgdir/boot/vmlinuz"
+	else
+		echo "WARNING: CONFIG_ZBOOT not enabled!"
+		install -Dm644 "$builddir/arch/$_carch/boot/Image.gz" \
+			"$pkgdir/boot/vmlinuz"
+	fi
+
+	make modules_install dtbs_install \
+		ARCH="$_carch" \
+		LLVM=1 \
+		INSTALL_PATH="$pkgdir"/boot/ \
+		INSTALL_MOD_PATH="$pkgdir" \
+		INSTALL_MOD_STRIP=1 \
+		INSTALL_DTBS_PATH="$pkgdir"/boot/dtbs-tmp
+
+	mkdir -p "$pkgdir"/boot/dtbs/qcom
+	cp -r "$pkgdir"/boot/dtbs-tmp/qcom/sm8150* "$pkgdir"/boot/dtbs/qcom
+	rm -rf "$pkgdir"/boot/dtbs-tmp
+
+	rm -f "$pkgdir"/lib/modules/*/build "$pkgdir"/lib/modules/*/source
+	# Reproducible: depmod lists modules in directory order, which depends
+	# on the file system; the order of lines carries no meaning
+	local dep
+	for dep in "$pkgdir"/lib/modules/*/modules.dep; do
+		LC_ALL=C sort -o "$dep" "$dep"
+	done
+
+	install -D "$builddir"/include/config/kernel.release \
+		"$pkgdir"/usr/share/kernel/$_flavor/kernel.release
+
+	# Final kernel config, for audits on the device and in CI
+	install -Dm644 "$builddir"/.config \
+		"$pkgdir"/usr/share/kernel/$_flavor/config
+}
+
+sha512sums="
+c1bdb11a9ad8be826ec5781e239c60ad92d6bb3a2d6b0adff8ef1f1e334bc6889ab91683257691ba3155f976011cd37969be379d509c9f928f4f85753e95635e  linux-v7.0.0-sm8150.tar.gz
+3c2f9f6b2816935768e025da8b2013ae3092841b7d0b4679d7a87b5944f97687a6e1e9716cb2959d1563354eb08d032e5d2f44483ad526d6bc7cfdcfdc86bc37  config-postmarketos-qcom-sm8150.aarch64
+7fd19caf36e5ee5339da523bd9d4daf096ea6286cab8fc53fceb4cb9bab19bf584a32eeb4379b9eb8a640f22c9407ec165c1dcf5315daf340ef7fb5aa7db96f3  server.config
+316decafef4528b3d8fa9ce1f2c1588048ae0a99adf088d61372d84ff95ae7bf58e5cc0d03d73201f1735f3d523468d98113ac575714930229434a46385a5c3d  0001-enable-ufs.patch
+a75ad54e77870170a1e33bd8ec68bfa64542791f1c9383da6335f0e7f5da14f10e9fe267d58a3ade8e04d7eb3d82e5ca2354b52b2fa0d363c9bb6d5bec860ba8  0002-libbpf-Fix-UAF-in-strset__add_str.patch
+502a77fc69b8ee2b18d554a33ba6939961134c6c4bfc97d697eeed0a5e3a603e5fce89dca8de7d911e3130a9368b03f7c32560152a2dfc79e24496f64be8b78f  0003-xiaomi-vayu-fix-otg.patch
+5ad0b987c15efb91631a7e1d7cf3e15143dfa328ebae2baa6d0c0bff0196ddd09fb8f75600744d36dc70d9414038bb0d3556bea4cc1be40d793c99b29c25be9d  1001-qcom_smbx-fix-SMB5-register-scaling.patch
+1879e04658d836e6c6029280c56ec93e17a80fe8c6cf6068f41f6a017218d6899912e7a80d9d107800f8af6c651a9aa9c61a16564d4a0a460348a0cb9a3b9a16  1002-qcom_smbx-expose-charge-control-properties.patch
+f9fcc4fec43eb8e9e613a9ddfad03c6e7c68a98e376a8c1be000a9d8ed698e4cc3e6a397890af1300befc2119c4f0c42168d5d9c755e5dc39c24f3730592b0b0  1003-google-flame-always-on-charging-profile.patch
+06da4db1926f853b85f6077283efabe0217797125b7d2aae40d6cb2cc8d7cd7fc9d8aebb9d712ff348fefdd34ec732d3dd91da8c512028cdaeb246bc5aedc747  1004-qcom_smbx-decode-SMB5-charger-status.patch
+d60ec67da8cb7a44adc3c1a795fec73a175f22a56238e5461ec5269f1f9bb36a1cf29cf1f13ea0fdd7dbd65072210b4bf43d6d0fb98d8d6a3be159a0b141551f  1005-arm64-dts-qcom-sm8150-google-flame-enable-the-PMIC-w.patch
+1ce4aba567dd327cef76dd06b4b89b27b1f484fcba036cb15b35accd92149d3eb416356da17ebf67a4c68b7dfb490efaf96d6f8bade6880006c7ab62ba45d999  1006-arm64-dts-qcom-sm8150-google-flame-make-the-Type-C-p.patch
+52f661ee393a06f709690f4b963cc102e4198328f88a29b90ed6dcec60dbb5374db54fcc037d3a5c582246a79d3b7e64e32115e3258f87f2062e883cddba26ba  1007-arm64-dts-qcom-sm8150-google-flame-enable-USB-3-QMP-.patch
+7d43e932025b0e425d4c6f5f7a2037a779eb44072d1966c3d262cd94171081865b93b642e70a616965f6a91fe1dc2ca3fbd44156667c12ceaf4e1dcfd3453beb  1008-usb-dwc3-core-skip-LLUCTL-outside-the-mapped-registe.patch
+0d27da500b667d8f39e541d7e2b7363abd92a20379dbf978c4c4cf56f12ad4fe1ebb881ff5afddc0cb4b964b608272ab971861ffeb2aee912ad40d611e57b7c2  1009-usb-typec-qcom-pmic-typec-really-open-CC-on-a-port-r.patch
+fd688c38b08fc7e10947a782c54f9766b61244e0c6edfc8b7141a722793d434e1ec44c441957c42b2e994a3384fd321e12650ab8fa56d535235cc37e1f358bd4  1010-arm64-dts-qcom-sm8150-google-flame-map-LLUCTL-so-dwc.patch
+5908f43dd8726be79c7d87d125130706095a3e7bfe7ff4a627db3004ec919996afb1a6161b90dd0716ad18bd38291b62aaef17c10a5cc3ef8fb162f4fd72b746  1011-usb-dwc3-take-the-gadget-pull-up-off-while-no-partne.patch
+"

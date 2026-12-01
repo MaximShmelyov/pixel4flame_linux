@@ -1,0 +1,40 @@
+# SPDX-License-Identifier: MIT
+# Docker for the Google Pixel 4 headless server (google-flame).
+# Docker 29 with OpenRC, cgroup v2 (the cgroups service, pulled in by the
+# docker init script), overlay2 on the ext4 rootfs, iptables-nft firewall
+# backend. See docs/usage.md.
+maintainer="Maxim Shmelov <44088735+MaximShmelyov@users.noreply.github.com>"
+pkgname=flame-docker
+pkgver=1
+pkgrel=4
+pkgdesc="Docker setup for the Google Pixel 4 (google-flame) server"
+url="https://github.com/MaximShmelyov/pixel4flame_linux"
+arch="noarch"
+license="MIT"
+depends="
+	docker
+	docker-cli-buildx
+	docker-cli-compose
+	docker-openrc
+	flame-server-config
+	postmarketos-config-nftables-docker
+	"
+install="$pkgname.post-install $pkgname.post-upgrade"
+options="!check"
+source="
+	daemon.json
+	nft-60_docker.nft
+	flame-online.initd
+	"
+
+package() {
+	install -Dm644 "$srcdir"/daemon.json "$pkgdir"/etc/docker/daemon.json
+	install -Dm644 "$srcdir"/nft-60_docker.nft "$pkgdir"/etc/nftables.d/60_docker.nft
+	install -Dm755 "$srcdir"/flame-online.initd "$pkgdir"/etc/init.d/flame-online
+}
+
+sha512sums="
+6d7839848cd37c83662b4d841216c313c43da93009b24e80e344497922ce4b48c41b348f2f8f6018c65d2ed39f6112110b050365dea083ae4761df069df844ae  daemon.json
+3780d56bb7d701090afc36d1624f40a84a1d6a2136bdb4cb7e5246df09c2de279cc62c1377f42b38bae38aab205bddad2e281c1467808a7ffc139d3dad7c2654  nft-60_docker.nft
+47fc1c0dfb81e9a52dd8a26cb262fa71204778862a9603c22dd1565cdede91b22827a2da132ab0936b54a5744b0c67a1c072760454c1b1fa4f793370de9fd233  flame-online.initd
+"

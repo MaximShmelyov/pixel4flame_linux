@@ -1,0 +1,66 @@
+From 500dc5dc92b30be4a6576172f01ecfeb4b6ad38f Mon Sep 17 00:00:00 2001
+From: Maxim Shmelov <44088735+MaximShmelyov@users.noreply.github.com>
+Date: Fri, 20 Nov 2026 14:25:57 +0000
+Subject: [PATCH] power: supply: qcom_smbx: decode the SMB5 charger status
+ register
+
+PM8150B (SMB5) encodes BATTERY_CHARGER_STATUS_1 differently from
+PMI8998 (vendor smb5-reg.h): 0 inhibit, 1 trickle, 2 pre, 3 full-on,
+4 taper, 5 terminate, 6 pause, 7 disable. The driver decoded it with the
+SMB2 table, so an inhibited charger read as charging and a paused one as
+full. Translate SMB5 values before the common switch.
+
+Also log the over-voltage health state at debug level: health is read on
+every power_supply uevent, which flooded the log while the battery sat
+above the float voltage.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ drivers/power/supply/qcom_smbx.c | 20 +++++++++++++++++++-
+ 1 file changed, 19 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/power/supply/qcom_smbx.c b/drivers/power/supply/qcom_smbx.c
+index 896db3e8273a..9dd329e876c0 100644
+--- a/drivers/power/supply/qcom_smbx.c
++++ b/drivers/power/supply/qcom_smbx.c
+@@ -254,6 +254,22 @@ enum charger_status {
+ 	DISABLE_CHARGE,
+ };
+ 
++/*
++ * SMB5 encodes BATTERY_CHARGER_STATUS_1 differently (vendor smb5-reg.h):
++ * 0 inhibit, 1 trickle, 2 pre, 3 full-on, 4 taper, 5 terminate, 6 pause,
++ * 7 disable. Translate to the SMB2 values used above.
++ */
++static const u8 smb5_charger_status[] = {
++	INHIBIT_CHARGE,
++	TRICKLE_CHARGE,
++	PRE_CHARGE,
++	FULLON_CHARGE,
++	TAPER_CHARGE,
++	TERMINATE_CHARGE,
++	DISABLE_CHARGE,		/* pause */
++	DISABLE_CHARGE,
++};
++
+ struct smb_init_register {
+ 	u16 addr;
+ 	u8 mask;
+@@ -442,6 +458,8 @@ static int smb_get_prop_status(struct smb_chip *chip, int *val)
+ 	}
+ 
+ 	stat = stat & BATTERY_CHARGER_STATUS_MASK;
++	if (chip->gen == SMB5)
++		stat = smb5_charger_status[stat];
+ 
+ 	switch (stat) {
+ 	case TRICKLE_CHARGE:
+@@ -704,7 +722,7 @@ static int smb5_get_prop_health(struct smb_chip *chip, int *val)
+ 	if (rc < 0)
+ 		dev_err(chip->dev, "Couldn't determine overvoltage status!");
+ 	if (rc) {
+-		dev_err(chip->dev, "battery over-voltage");
++		dev_dbg(chip->dev, "battery over-voltage\n");
+ 		*val = POWER_SUPPLY_HEALTH_OVERVOLTAGE;
+ 		return 0;
+ 	}

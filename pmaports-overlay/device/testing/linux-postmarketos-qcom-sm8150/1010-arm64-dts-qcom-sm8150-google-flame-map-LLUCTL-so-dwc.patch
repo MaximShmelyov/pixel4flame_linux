@@ -1,0 +1,32 @@
+From d287fb5ad4b348d24bfd84b0f891bed34a64f154 Mon Sep 17 00:00:00 2001
+From: Maxim Shmelov <44088735+MaximShmelyov@users.noreply.github.com>
+Date: Mon, 23 Nov 2026 10:50:08 +0000
+Subject: [PATCH] arm64: dts: qcom: sm8150-google-flame: map LLUCTL so dwc3 can
+ force Gen 1
+
+All stock Google overlays set maximum-speed = "super-speed" for this
+controller (the SoC base has "super-speed-plus"). dwc3 enforces that on
+DWC_usb31 through LLUCTL (0xd024), which lies past the 0xcd00 window of
+sm8150.dtsi, so the limit was skipped and the link came up at Gen 2.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ arch/arm64/boot/dts/qcom/sm8150-google-flame.dts | 2 ++
+ 1 file changed, 2 insertions(+)
+
+diff --git a/arch/arm64/boot/dts/qcom/sm8150-google-flame.dts b/arch/arm64/boot/dts/qcom/sm8150-google-flame.dts
+index bbb63590f138..2652e0d092c8 100644
+--- a/arch/arm64/boot/dts/qcom/sm8150-google-flame.dts
++++ b/arch/arm64/boot/dts/qcom/sm8150-google-flame.dts
+@@ -1139,6 +1139,8 @@
+ };
+ 
+ &usb_1_dwc3 {
++	/* Include LLUCTL (0xd024): dwc3 forces Gen 1 there for "super-speed" */
++	reg = <0 0x0a600000 0 0xd100>;
+ 	dr_mode = "otg";
+ 	maximum-speed = "super-speed";
+ 	usb-role-switch;
+-- 
+2.45.1.windows.1
+

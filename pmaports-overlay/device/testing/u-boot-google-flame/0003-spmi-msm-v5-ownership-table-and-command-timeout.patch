@@ -1,0 +1,74 @@
+From: Maxim Shmelov <44088735+MaximShmelyov@users.noreply.github.com>
+Subject: [PATCH] spmi: msm: v5 ownership table offset, bounded command wait
+
+On PMIC arbiter v5 the per-APID owner (SPMI_PERIPHn_2OWNER_TABLE_REG)
+lives at "cnfg" + 0x700 + 4 * n (Linux pmic_arb_apid_owner_v2); only v7
+starts the table at offset 0. Reading cnfg + 4 * n picks wrong owners, so a
+write may go through an APID channel that the apps EE does not own. The
+arbiter never completes such a command and the unbounded status poll hangs
+U-Boot (seen on SM8150 / Pixel 4 writing the PM8150 PON block).
+
+Read the v5 table at the right offset and bound both status polls, like
+Linux pmic_arb_wait_for_done().
+---
+--- a/drivers/spmi/spmi-msm.c	2026-11-21 19:48:23.541170975 +0000
++++ b/drivers/spmi/spmi-msm.c	2026-11-21 19:48:23.551596273 +0000
+@@ -12,6 +12,7 @@
+ #include <fdtdec.h>
+ #include <asm/global_data.h>
+ #include <asm/io.h>
++#include <linux/iopoll.h>
+ #include <dm/device_compat.h>
+ #include <spmi/spmi.h>
+ 
+@@ -31,6 +32,10 @@
+ #define APID_MAP_OFFSET_V5 (0x900)
+ #define APID_MAP_OFFSET_V7 (0x2000)
+ #define ARB_CHANNEL_OFFSET(n) (0x4 * (n))
++/* v5: SPMI_PERIPHn_2OWNER_TABLE_REG in "cnfg"; v7 starts at 0 */
++#define SPMI_V5_OWNERSHIP_TABLE_OFFSET(n) (0x700 + 0x4 * (n))
++/* Command completion: microseconds before giving up */
++#define SPMI_CMD_TIMEOUT_US 1000
+ #define SPMI_CH_OFFSET(chnl) ((chnl) * 0x8000)
+ #define SPMI_V5_OBS_CH_OFFSET(chnl) ((chnl) * 0x80)
+ #define SPMI_V7_OBS_CH_OFFSET(chnl) ((chnl) * 0x20)
+@@ -164,10 +169,10 @@
+ 	writel(reg, priv->spmi_chnls + ch_offset + SPMI_REG_CMD0);
+ 
+ 	/* Wait till CMD DONE status */
+-	reg = 0;
+-	while (!reg) {
+-		reg = readl(priv->spmi_chnls + ch_offset +
+-			    SPMI_REG_STATUS);
++	if (readl_poll_timeout(priv->spmi_chnls + ch_offset + SPMI_REG_STATUS,
++			       reg, reg, SPMI_CMD_TIMEOUT_US)) {
++		printf("SPMI write timeout.\n");
++		return -ETIMEDOUT;
+ 	}
+ 
+ 	if (reg ^ SPMI_STATUS_DONE) {
+@@ -234,9 +239,10 @@
+ 	writel(reg, priv->spmi_obs + ch_offset + SPMI_REG_CMD0);
+ 
+ 	/* Wait till CMD DONE status */
+-	reg = 0;
+-	while (!reg) {
+-		reg = readl(priv->spmi_obs + ch_offset + SPMI_REG_STATUS);
++	if (readl_poll_timeout(priv->spmi_obs + ch_offset + SPMI_REG_STATUS,
++			       reg, reg, SPMI_CMD_TIMEOUT_US)) {
++		printf("SPMI read timeout.\n");
++		return -ETIMEDOUT;
+ 	}
+ 
+ 	if (reg ^ SPMI_STATUS_DONE) {
+@@ -264,7 +270,9 @@
+ 				    uint8_t slave_id, uint8_t pid)
+ {
+ 	/* Mark channels read-only when from different owner */
+-	uint32_t cnfg = readl(priv->spmi_cnfg + ARB_CHANNEL_OFFSET(i));
++	uint32_t cnfg = readl(priv->spmi_cnfg + (priv->arb_ver == V5 ?
++						 SPMI_V5_OWNERSHIP_TABLE_OFFSET(i) :
++						 ARB_CHANNEL_OFFSET(i)));
+ 	uint8_t owner = SPMI_OWNERSHIP_PERIPH2OWNER(cnfg);
+ 	bool prev_valid = priv->channel_map[slave_id][pid] & SPMI_CHANNEL_VALID;
+ 	uint32_t prev_read_only = priv->channel_map[slave_id][pid] & SPMI_CHANNEL_READ_ONLY;

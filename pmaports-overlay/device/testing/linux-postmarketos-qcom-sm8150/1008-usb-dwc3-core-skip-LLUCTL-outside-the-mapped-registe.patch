@@ -1,0 +1,38 @@
+From ffd1f7acc70d5e0534c5987c33e9110047672a45 Mon Sep 17 00:00:00 2001
+From: Maxim Shmelov <44088735+MaximShmelyov@users.noreply.github.com>
+Date: Sun, 22 Nov 2026 21:11:46 +0000
+Subject: [PATCH] usb: dwc3: core: skip LLUCTL outside the mapped register
+ window
+
+dwc3_core_init() forces Gen1 through LLUCTL (0xd024) on DWC_usb31 when
+maximum-speed is "super-speed". Qualcomm DTs map the core with a 0xcd00
+byte window, so the access lands past the ioremap. On google-flame the
+kernel stopped silently right after dwc3_config_threshold(); with a
+larger window (DTS) the register write works.
+
+Skip the write when LLUCTL is outside dwc->regs_size.
+---
+ drivers/usb/dwc3/core.c | 10 ++++++++++
+ 1 file changed, 10 insertions(+)
+
+diff --git a/drivers/usb/dwc3/core.c b/drivers/usb/dwc3/core.c
+index ee56148eb0dc..5779620353c6 100644
+--- a/drivers/usb/dwc3/core.c
++++ b/drivers/usb/dwc3/core.c
+@@ -1499,6 +1499,16 @@ int dwc3_core_init(struct dwc3 *dwc)
+ 		int i;
+ 
+ 		for (i = 0; i < dwc->num_usb3_ports; i++) {
++			/*
++			 * LLUCTL sits past the register window that Qualcomm
++			 * DTs map (0xcd00 bytes); it is not mapped there.
++			 */
++			if (DWC3_LLUCTL(i) - DWC3_GLOBALS_REGS_START + 4 >
++			    dwc->regs_size) {
++				dev_warn_once(dwc->dev,
++					      "LLUCTL outside the register window, Gen1 not forced\n");
++				break;
++			}
+ 			reg = dwc3_readl(dwc, DWC3_LLUCTL(i));
+ 			reg |= DWC3_LLUCTL_FORCE_GEN1;
+ 			dwc3_writel(dwc, DWC3_LLUCTL(i), reg);

@@ -1,0 +1,21 @@
+Alert hooks for flame-boot, flame-chargectl, flame-health, flame-update and
+flame-alert.
+
+Every executable file in this directory is run for each alert as
+  <hook> <severity> <tag> <message>
+with severity info, warning or crit. Hooks run in the background, 30 s max.
+Alerts always go to syslog as well (logread -n 20000 | grep ALERT).
+
+No hook is installed by default. A hook that pushes alerts to a phone or a
+chat is a few lines, for example with ntfy (https://docs.ntfy.sh):
+
+  #!/bin/sh
+  # /etc/flame/alert.d/50-push (chmod 755)
+  curl -fsS -m 20 -o /dev/null -H "Title: $(hostname) $1: $2" \
+      --data-binary "$3" https://ntfy.example.org/your-topic
+
+The network may still be down when an alert is raised at boot; a hook that
+must not lose alerts has to queue and retry them itself.
+
+Send a test alert:
+  flame-alert info "test from $(hostname)"

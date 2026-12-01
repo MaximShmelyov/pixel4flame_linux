@@ -1,0 +1,4 @@
+# APKBUILD checksums are computed over LF files: never convert line endings
+* text=auto eol=lf
+*.patch -text
+config-* -text

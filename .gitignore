@@ -1,0 +1,9 @@
+# Local research clones, vendor images and extracted proprietary blobs
+/research/
+/flame-*/
+*.zip
+*.img
+
+# CI / local build outputs
+/out/
+__pycache__/

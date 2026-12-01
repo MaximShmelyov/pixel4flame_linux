@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: MIT
+# Hardware watchdog (qcom-wdt, "qcom,kpss-wdt")
+WATCHDOG_DEV="/dev/watchdog0"
+# Seconds without a ping before the SoC resets. The kpss watchdog counts at
+# 32768 Hz up to 0xFFFFF ticks, so the kernel accepts at most 31 s and keeps
+# its 30 s default for larger values (drivers/watchdog/qcom-wdt.c). This is
+# also the time budget for the rest of a shutdown or reboot once the watchdog
+# is left armed (WATCHDOG_ARMED_SHUTDOWN).
+WATCHDOG_TIMEOUT="30"
+# Ping interval in seconds
+WATCHDOG_INTERVAL="10"
+# YES: keep the watchdog armed during shutdown and reboot, so a hung shutdown
+# resets the board after at most WATCHDOG_TIMEOUT. NO: disarm it at the start
+# of the shutdown.
+WATCHDOG_ARMED_SHUTDOWN="YES"
+# Services stopped before the watchdog is armed, because they may take longer
+# than WATCHDOG_TIMEOUT to stop cleanly (container stop timeouts). Each gets
+# at most WATCHDOG_STOP_FIRST_TIMEOUT seconds; services that are not running
+# are skipped.
+WATCHDOG_STOP_FIRST="docker"
+WATCHDOG_STOP_FIRST_TIMEOUT="90"

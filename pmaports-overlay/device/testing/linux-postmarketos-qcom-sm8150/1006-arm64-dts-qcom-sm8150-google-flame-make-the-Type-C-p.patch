@@ -1,0 +1,42 @@
+From 660ed73c611db0018048ddb53165afb0c740363d Mon Sep 17 00:00:00 2001
+From: Maxim Shmelov <44088735+MaximShmelyov@users.noreply.github.com>
+Date: Sun, 22 Nov 2026 15:19:07 +0000
+Subject: [PATCH] arm64: dts: qcom: sm8150-google-flame: make the Type-C port
+ probe
+
+tcpm requires sink-vdos-v1 whenever sink-vdos is present
+(tcpm_fw_get_snk_vdos), so the optional sink-vdos made
+qcom,pmic-typec fail with -EINVAL and the port never registered.
+Drop sink-vdos. Also sink only 5 V: a headless server needs no fast
+charging and 9 V input has not been checked with the charger setup.
+---
+ arch/arm64/boot/dts/qcom/sm8150-google-flame.dts | 12 +++---------
+ 1 file changed, 3 insertions(+), 9 deletions(-)
+
+diff --git a/arch/arm64/boot/dts/qcom/sm8150-google-flame.dts b/arch/arm64/boot/dts/qcom/sm8150-google-flame.dts
+index 6ef21d355873..3bdbb088968d 100644
+--- a/arch/arm64/boot/dts/qcom/sm8150-google-flame.dts
++++ b/arch/arm64/boot/dts/qcom/sm8150-google-flame.dts
+@@ -1033,16 +1033,10 @@
+ 		sink-pdos = <PDO_FIXED(5000, 3000,
+ 		PDO_FIXED_USB_COMM |
+ 		PDO_FIXED_DATA_SWAP |
+-		PDO_FIXED_DUAL_ROLE)
+-		PDO_FIXED(9000, 2200, 0)>;
+-		
++		PDO_FIXED_DUAL_ROLE)>;
++
+ 		op-sink-microwatt = <2500000>;
+-		
+-		sink-vdos = <VDO_IDH(1, 1, IDH_PTYPE_PERIPH, 0,
+-		IDH_PTYPE_DFP_HOST, 0, 0x18d1)
+-		VDO_CERT(0x0)
+-		VDO_PRODUCT(0x4ee1, 0x0)>;
+-		
++
+ 		ports {
+ 			#address-cells = <1>;
+ 			#size-cells = <0>;
+-- 
+2.45.1.windows.1
+

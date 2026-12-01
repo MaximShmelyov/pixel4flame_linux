@@ -1,0 +1,92 @@
+#!/sbin/openrc-run
+# SPDX-License-Identifier: MIT
+# Stop WiFi and the modem DSP before rmtfs on shutdown (google-flame).
+#
+# The modem DSP (MPSS) runs the WCN3990 WiFi firmware and keeps its file
+# system (EFS) in memory served by rmtfs. "rmtfs -s" starts the DSP when it
+# starts and stops it from a helper thread on SIGTERM (linux-msm/rmtfs,
+# rproc.c). Stopping the DSP while ath10k_snoc is bound hangs the board so
+# hard that even the hardware watchdog does not reset it: the shutdown hung
+# right after SIGTERM to rmtfs (2026-11-19, twice) and right after a sysfs
+# stop of the DSP (2026-11-20, kernel 7.0.0 #103, watchdog armed, no reset
+# within 5 min). Unbinding the WiFi driver first, then stopping the DSP
+# (0.2 s) and then rmtfs (0.1 s) leaves the board alive, and the reboot takes
+# 34 s (2026-11-20, uptime 342 s).
+#
+# Order: iwd stops first ("before iwd"), this service next, rmtfs last ("need
+# rmtfs"). Restarting the modem at runtime is not supported, and neither is
+# "rc-service rmtfs restart" (rmtfs starts the DSP again): on 2026-11-20 WiFi
+# did not recover (ath10k "failed to assign msa map permissions: -22") or the
+# board hung. Reboot to bring the modem and WiFi back.
+
+description="Stops WiFi and the modem DSP before rmtfs"
+
+: "${MODEM_STOP_TIMEOUT:=30}"
+wifi_drv=/sys/bus/platform/drivers/ath10k_snoc
+stopped_flag=/run/flame-modem.stopped
+
+depend() {
+	need rmtfs
+	before iwd
+}
+
+modem_rproc() {
+	local rp
+	for rp in /sys/class/remoteproc/remoteproc*; do
+		if [ "$(cat "$rp/name" 2>/dev/null)" = modem ]; then
+			echo "$rp"
+			return 0
+		fi
+	done
+	return 1
+}
+
+kmsg() {
+	echo "<5>$RC_SVCNAME: $*" > /dev/kmsg 2>/dev/null
+}
+
+# Detach the WiFi driver from the WCN3990 (module or built-in)
+wifi_unbind() {
+	local dev
+	modprobe -r ath10k_snoc 2>/dev/null
+	for dev in "$wifi_drv"/*.wifi; do
+		[ -e "$dev" ] || continue
+		echo "${dev##*/}" > "$wifi_drv/unbind" 2>/dev/null
+	done
+	for dev in "$wifi_drv"/*.wifi; do
+		[ -e "$dev" ] || continue
+		kmsg "ath10k_snoc still bound to ${dev##*/}"
+		return 1
+	done
+	return 0
+}
+
+start() {
+	if [ -e "$stopped_flag" ]; then
+		ewarn "The modem DSP was stopped; reboot to bring WiFi back"
+	fi
+	return 0
+}
+
+stop() {
+	local rp n=0
+	rp=$(modem_rproc) || return 0
+	[ "$(cat "$rp/state")" = running ] || return 0
+	ebegin "Stopping WiFi and the modem DSP"
+	wifi_unbind || ewarn "Could not detach ath10k_snoc; stopping the DSP anyway"
+	# The write blocks until the DSP is down. Poll the state instead of
+	# waiting for it, so a stuck write cannot block the shutdown.
+	( echo stop > "$rp/state" ) 2>/dev/null &
+	while [ "$(cat "$rp/state")" = running ]; do
+		if [ "$n" -ge "$MODEM_STOP_TIMEOUT" ]; then
+			kmsg "modem DSP still running after ${MODEM_STOP_TIMEOUT}s"
+			eend 1 "The modem DSP did not stop within ${MODEM_STOP_TIMEOUT}s"
+			return 1
+		fi
+		sleep 1
+		n=$((n + 1))
+	done
+	touch "$stopped_flag"
+	kmsg "WiFi detached, modem DSP stopped"
+	eend 0
+}

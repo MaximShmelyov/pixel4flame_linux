@@ -1,0 +1,22 @@
+#!/sbin/openrc-run
+# SPDX-License-Identifier: MIT
+# Battery temperature guard and power alerts (see /usr/sbin/flame-chargectl).
+
+description="Battery temperature guard for the charger"
+command="/usr/sbin/flame-chargectl"
+supervisor="supervise-daemon"
+respawn_delay=5
+respawn_max=0
+
+depend() {
+	after sysctl modules
+}
+
+stop_post() {
+	# Hand the charger back to its kernel defaults
+	local chg=/sys/class/power_supply/pm8150b-charger
+	[ -w "$chg/charge_behaviour" ] && echo auto > "$chg/charge_behaviour"
+	[ -r "$chg/constant_charge_current_max" ] && \
+		cat "$chg/constant_charge_current_max" > "$chg/constant_charge_current"
+	return 0
+}

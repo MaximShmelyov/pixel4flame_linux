@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: MIT
+# flame-kmsg (see /usr/sbin/flame-kmsg)
+# Boots to keep, size limit per boot (kB), seconds between heartbeats
+KEEP="20"
+MAX_KB="8192"
+HEARTBEAT="10"

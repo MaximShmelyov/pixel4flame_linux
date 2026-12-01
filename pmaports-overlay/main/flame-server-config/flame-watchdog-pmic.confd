@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: MIT
+# PMIC watchdog (pm8916-wdt on the PM8150 PON, kernel 7.0.0-r104+). Read
+# after conf.d/flame-watchdog, so unset values come from there. It resets the
+# board from the PMIC, independent of the SoC, as a backstop for hangs the
+# APSS watchdog (flame-watchdog) does not catch.
+# The device is found by driver name; the number depends on probe order.
+WATCHDOG_DRIVER="pm8916-wdt"
+# 1..127 s. Longer than the APSS watchdog, so that one fires first when it can.
+WATCHDOG_TIMEOUT="60"

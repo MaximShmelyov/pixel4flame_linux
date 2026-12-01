@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: MIT
+# flame-chargectl: battery temperature guard (temperatures in deci-degC,
+# currents in uA). The upper charge current is the kernel's limit from the
+# DT battery node (constant_charge_current_max, 1 A).
+
+# Poll interval in seconds
+INTERVAL=30
+# Charge current between 0-10 degC, 42-48 degC and 48-55 degC
+FCC_COOL=500000
+FCC_WARM=700000
+FCC_HOT=500000
+# Battery temperature alerts and orderly poweroff (0 disables the poweroff)
+T_ALERT=500
+T_CRIT=600
+T_POWEROFF=620
+# On battery: warn below CAP_ALERT %, power off below CAP_POWEROFF % (0 = never)
+CAP_ALERT=30
+CAP_POWEROFF=8

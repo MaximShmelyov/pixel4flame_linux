@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: MIT
+# pixel4flame_linux (replaces postmarketos-config-nftables): no WiFi hotspot on
+# the server. Upstream opened DNS on wlan* and forwarding from wlan*, which
+# would let WiFi hosts route into container networks once Docker enables
+# ip_forward.

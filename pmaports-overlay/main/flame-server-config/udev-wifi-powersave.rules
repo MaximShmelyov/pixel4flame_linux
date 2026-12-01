@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: MIT
+# pixel4flame_linux: WiFi power save off. With it on, the AP buffers inbound
+# frames for the sleeping station: 1-2 s LAN latency and dropped inbound SSH.
+ACTION=="add", SUBSYSTEM=="net", KERNEL=="wlan*", RUN+="/usr/sbin/iw dev %k set power_save off"

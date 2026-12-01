@@ -1,0 +1,41 @@
+#!/sbin/openrc-run
+# SPDX-License-Identifier: MIT
+# Keep the display off on the headless server. "rc-service flame-headless stop"
+# turns it back on for a local console.
+
+description="Keep the display panel off"
+
+depend() {
+	after modules udev
+}
+
+vtcon_fb() {
+	local v
+	for v in /sys/class/vtconsole/vtcon*; do
+		grep -q "frame buffer" "$v/name" 2>/dev/null && echo "$v"
+	done
+}
+
+start() {
+	ebegin "Turning the display panel off"
+	local v
+	# Detach fbcon first, so console output and key presses cannot unblank
+	for v in $(vtcon_fb); do
+		echo 0 > "$v/bind"
+	done
+	# FB_BLANK_POWERDOWN through msm DRM fbdev: DPMS off, panel powered down.
+	# The status of echo is the status of the sysfs write.
+	echo 4 > /sys/class/graphics/fb0/blank
+	# shellcheck disable=SC2320
+	eend $?
+}
+
+stop() {
+	ebegin "Turning the display panel on"
+	local v
+	echo 0 > /sys/class/graphics/fb0/blank
+	for v in $(vtcon_fb); do
+		echo 1 > "$v/bind"
+	done
+	eend $?
+}

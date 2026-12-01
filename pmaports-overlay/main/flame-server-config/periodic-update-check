@@ -1,0 +1,4 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# Daily check for package updates; alerts once per new set of updates
+exec /usr/sbin/flame-update --check >/dev/null 2>&1

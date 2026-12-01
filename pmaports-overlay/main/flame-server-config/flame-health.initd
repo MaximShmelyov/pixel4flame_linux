@@ -1,0 +1,29 @@
+#!/sbin/openrc-run
+# SPDX-License-Identifier: MIT
+# Health monitor for the hardware watchdogs (see /usr/sbin/flame-health).
+# Runs in the default runlevel, so on shutdown it stops before the watchdog
+# petters in boot and never trips them while services go down.
+
+description="Let the hardware watchdogs reset a hung but petting system"
+command="/usr/sbin/flame-health"
+command_background=true
+pidfile="/run/${RC_SVCNAME}.pid"
+
+depend() {
+	need flame-watchdog
+	after sshd iwd networking
+}
+
+start_post() {
+	local pid
+	pid=$(cat "$pidfile" 2>/dev/null) || return 0
+	echo -1000 > "/proc/$pid/oom_score_adj" 2>/dev/null
+	return 0
+}
+
+stop_post() {
+	# The background checks of the last round
+	pkill -f '^/bin/sh /usr/sbin/flame-health' 2>/dev/null
+	rm -rf /run/flame-health
+	return 0
+}

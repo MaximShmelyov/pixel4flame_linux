@@ -1,0 +1,110 @@
+From a184d7db46ca2f3109cee9164e0722c1adf3d5b3 Mon Sep 17 00:00:00 2001
+From: Maxim Shmelov <44088735+MaximShmelyov@users.noreply.github.com>
+Date: Sun, 22 Nov 2026 16:49:25 +0000
+Subject: [PATCH] arm64: dts: qcom: sm8150-google-flame: enable USB 3 (QMP PHY)
+
+Enable the USB3/DP combo PHY with the supplies of the Pixel 4 vendor
+tree (sm8150-usb.dtsi usb_qmp_dp_phy: vdd pm8150_l5 0.88 V, core
+pm8150l_l3 1.2 V), hook the Type-C connector port@1 to it for lane
+orientation, give dwc3 its USB3 PHY back and drop the UTMI pipe clock
+workaround and the high-speed cap.
+
+dispcc takes its DP link/VCO parents from this PHY. The board has no
+DisplayPort use, so dispcc gets no DP parents. One boot with them hung
+(r107); six r119 boots with them (2026-11-24) came up, so they are not a
+hang by themselves.
+---
+ .../boot/dts/qcom/sm8150-google-flame.dts     | 58 +++++++++++--------
+ 1 file changed, 34 insertions(+), 24 deletions(-)
+
+diff --git a/arch/arm64/boot/dts/qcom/sm8150-google-flame.dts b/arch/arm64/boot/dts/qcom/sm8150-google-flame.dts
+index 3bdbb088968d..bbb63590f138 100644
+--- a/arch/arm64/boot/dts/qcom/sm8150-google-flame.dts
++++ b/arch/arm64/boot/dts/qcom/sm8150-google-flame.dts
+@@ -1048,12 +1048,12 @@
+ 				};
+ 			};
+ 
+-			// port@1 {
+-			// 	reg = <1>;
+-			// 	pm8150b_typec_mux_in: endpoint {
+-			// 		remote-endpoint = <&usb_1_qmpphy_out>;
+-			// 	};
+-			// };
++			port@1 {
++				reg = <1>;
++				pm8150b_typec_mux_in: endpoint {
++					remote-endpoint = <&usb_1_qmpphy_out>;
++				};
++			};
+ 		};
+ 	};
+ };
+@@ -1136,8 +1136,6 @@
+ 
+ &usb_1 {
+ 	status = "okay";
+-	/* USB 2.0 only */
+-	qcom,select-utmi-as-pipe-clk;
+ };
+ 
+ &usb_1_dwc3 {
+@@ -1151,12 +1149,6 @@
+ 	snps,dis-u1-entry-quirk;
+ 	snps,dis-u2-entry-quirk;
+ 	tx-fifo-resize;
+-
+-
+-	/* Remove USB3 phy */
+-	phys = <&usb_1_hsphy>;
+-	phy-names = "usb2-phy";
+-	maximum-speed = "high-speed";
+ };
+ 
+ &usb_1_dwc3_hs {
+@@ -1575,14 +1567,32 @@
+ // 	status = "disabled";
+ // };
+ 
+-// When enabled the kernel crash
+-// &usb_1_qmpphy {
+-// 	status = "okay";
+-// 	orientation-switch;
+-// 	vdda-phy-supply = <&vreg_l3c_1p2>;
+-// 	vdda-pll-supply = <&vreg_l5a_0p88>;
+-// };
++/*
++ * USB 3 lanes. Supplies as in the Pixel 4 vendor tree (sm8150-usb.dtsi,
++ * usb_qmp_dp_phy: vdd pm8150_l5 0.88 V, core pm8150l_l3). The Type-C port flips the lanes by plug orientation (orientation-switch).
++ */
++&usb_1_qmpphy {
++	status = "okay";
++	orientation-switch;
++	vdda-phy-supply = <&vreg_l3c_1p2>;
++	vdda-pll-supply = <&vreg_l5a_0p88>;
++};
+ 
+-// &usb_1_qmpphy_out {
+-// 	remote-endpoint = <&pm8150b_typec_mux_in>;
+-// };
++&usb_1_qmpphy_out {
++	remote-endpoint = <&pm8150b_typec_mux_in>;
++};
++
++/*
++ * DisplayPort is not used: dispcc gets no DP link/VCO parents from the
++ * USB3/DP combo PHY. This is not a hang workaround: r107 hung once with
++ * the parents, but six r119 boots with them (2026-11-24) came up.
++ */
++&dispcc {
++	clocks = <&rpmhcc RPMH_CXO_CLK>,
++		 <&mdss_dsi0_phy DSI_BYTE_PLL_CLK>,
++		 <&mdss_dsi0_phy DSI_PIXEL_PLL_CLK>,
++		 <&mdss_dsi1_phy DSI_BYTE_PLL_CLK>,
++		 <&mdss_dsi1_phy DSI_PIXEL_PLL_CLK>,
++		 <0>,
++		 <0>;
++};
+-- 
+2.45.1.windows.1
+

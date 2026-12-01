@@ -1,0 +1,23 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# Docker starts after the firewall ("after firewall" in its init script).
+# rc_need adds two things:
+# - nftables: "flush ruleset" in /etc/nftables.nft also removes Docker's
+#   iptables-nft tables, so "rc-service nftables restart" must restart Docker;
+# - flame-online: containers started at boot need the DHCP nameservers.
+conf=/etc/conf.d/docker
+if [ -f "$conf" ]; then
+	# Replace the block of an older flame-docker
+	sed -i '/^# flame-docker:/,/^rc_need=/d' "$conf"
+	{
+		echo "# flame-docker: restart with the firewall, start once DNS is up"
+		echo 'rc_need="nftables flame-online"'
+	} >> "$conf"
+fi
+
+rc-update -q add docker default
+
+# Membership in the docker group is root-equivalent, so the login user
+# gets it only on request: flame-setup --docker-group yes
+
+exit 0

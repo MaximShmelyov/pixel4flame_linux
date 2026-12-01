@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: MIT
+# flame-health (see /usr/sbin/flame-health). Times in seconds.
+# One round: start the checks, wait DEADLINE for them, sleep the rest of INTERVAL.
+INTERVAL="30"
+DEADLINE="20"
+# Rounds in a row with a failed local check (sshd banner, root fs write)
+# before the watchdogs are tripped: 4 x 30 s = 2 min
+LOCAL_FAILS="4"
+# Network (wlan0 address + gateway ping), counted only after it was healthy
+# once in this boot. 0 disables the step.
+NET_RESTART_AFTER="300"
+NET_REBOOT_AFTER="900"
+NET_IF="wlan0"

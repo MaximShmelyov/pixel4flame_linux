@@ -1,0 +1,24 @@
+From: Maxim Shmelov <44088735+MaximShmelyov@users.noreply.github.com>
+Subject: [PATCH] qcom-phone: boot the Nura image from the userdata partition
+
+The Nura image for google-flame is flashed into userdata and carries
+its own partition table (pmOS_boot ESP + pmOS_root). Map userdata as
+a blkmap device so EFI boot finds the ESP, as described in the Nura
+wiki installation guide for google-flame. This drops 'usb start' from
+preboot; the boot menu still offers USB functions.
+---
+--- a/board/qualcomm/qcom-phone.env	2026-11-20 12:54:48.518415800 +0000
++++ b/board/qualcomm/qcom-phone.env	2026-11-20 12:54:48.543016800 +0000
+@@ -8,8 +8,10 @@
+ # allocate its buffer at runtime.
+ fastboot=fastboot -l $fastboot_addr_r usb 0
+ 
+-# Always probe for UFS and USB storage, though it should be done by board code.
+-preboot=scsi scan; usb start
++# Probe UFS and expose the Nura image flashed to the userdata partition
++# (sda, LUN 0) as the blkmap device "root", so that bootefi bootmgr finds
++# its ESP (pmOS_boot) inside userdata.
++preboot=scsi scan; part start scsi 0 userdata userdata_start; part size scsi 0 userdata userdata_size; blkmap create root; blkmap map root 0 0x${userdata_size} linear scsi 0 0x${userdata_start}
+ 
+ # Shortcut to enable USB serial gadget and disable bootretry
+ serial_gadget=setenv stdin serial,button-kbd,usbkbd,usbacm; \

@@ -1,0 +1,38 @@
+#!/sbin/openrc-run
+# SPDX-License-Identifier: MIT
+# Wait until the network is usable: an IPv4 default route and a nameserver
+# in /etc/resolv.conf (iwd's DHCP through openresolv). Docker needs this
+# before it starts containers: its embedded DNS takes the host's nameservers
+# when a container starts, and containers started at boot before DHCP got
+# none ("DNS resolver has no external nameservers", 2026-11-20; iwd removes
+# its nameservers from resolv.conf when it stops).
+#
+# Pulled in by Docker (rc_need in /etc/conf.d/docker). Ordered after the
+# services that must not wait for the network: SSH, the charge guard.
+
+description="Waits for an IPv4 default route and a nameserver"
+
+depend() {
+	need net
+	after iwd sshd flame-chargectl flame-boot-bless
+}
+
+online() {
+	ip -4 route show default 2>/dev/null | grep -q . &&
+		grep -q '^nameserver' /etc/resolv.conf 2>/dev/null
+}
+
+start() {
+	local n=0 timeout="${ONLINE_TIMEOUT:-30}"
+	ebegin "Waiting for an IPv4 default route and DNS (up to ${timeout}s)"
+	while ! online; do
+		if [ "$n" -ge "$timeout" ]; then
+			eend 0
+			ewarn "No default route or nameserver after ${timeout}s; continuing"
+			return 0
+		fi
+		sleep 1
+		n=$((n + 1))
+	done
+	eend 0
+}

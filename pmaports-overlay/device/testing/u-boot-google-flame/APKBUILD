@@ -1,0 +1,126 @@
+# SPDX-License-Identifier: MIT
+# U-Boot for the Google Pixel 4 (google-flame), chainloaded by the stock ABL
+# from the boot partition. Source: Andrew Gigena's fork, branch
+# andrew/google-flame, built as in the Nura wiki installation guide.
+# Output: /usr/share/u-boot/google-flame/u-boot.img (fastboot flash boot).
+maintainer="Maxim Shmelov <44088735+MaximShmelyov@users.noreply.github.com>"
+pkgname=u-boot-google-flame
+pkgver=2025.04_git20250731
+pkgrel=5
+_commit="0c42ac323aea8368b0624e405ded403351022df2"
+pkgdesc="U-Boot for Google Pixel 4 (google-flame) as an Android boot image"
+url="https://gitlab.com/andrewgigena/u-boot"
+arch="aarch64"
+license="GPL-2.0-or-later"
+makedepends="
+	android-tools-mkbootimg
+	bc
+	bison
+	dtc
+	flex
+	gnutls-dev
+	openssl-dev
+	py3-elftools
+	py3-setuptools
+	python3-dev
+	swig
+	util-linux-dev
+	"
+options="!check !strip !archcheck !tracedeps pmb:cross-native"
+subpackages="$pkgname-lab:_lab"
+source="
+	u-boot-$_commit.tar.gz::$url/-/archive/$_commit/u-boot-$_commit.tar.gz
+	0001-qcom-phone-boot-Nura-image-from-userdata.patch
+	0002-watchdog-qcom-add-KPSS-watchdog-driver.patch
+	0003-spmi-msm-v5-ownership-table-and-command-timeout.patch
+	flame-server.config
+	flame-lab.config
+	flame.env
+	"
+builddir="$srcdir/u-boot-$_commit"
+
+_out=".output"
+_lab=".output-lab"
+_dtb="sm8150-google-flame"
+
+# _image <output dir> <config fragments...>: configure, check that every
+# CONFIG_ line of the fragments survived kconfig, build, wrap as boot image
+_image() {
+	local out="$1" frag opt missing=0
+	shift
+	make O="$out" HOSTCC=gcc \
+		qcom_defconfig qcom-phone.config sm8150-google-flame.config "$@"
+
+	for frag in "$@"; do
+		while IFS= read -r opt; do
+			case "$opt" in CONFIG_*) ;; *) continue ;; esac
+			if ! grep -qxF "$opt" "$out/.config"; then
+				error "u-boot kconfig dropped: $opt ($frag)"
+				missing=1
+			fi
+		done < "board/qualcomm/$frag"
+	done
+	[ "$missing" = 0 ] || return 1
+
+	make O="$out" HOSTCC=gcc
+
+	gzip -9 -c < "$out/u-boot-nodtb.bin" > "$out/u-boot-nodtb.bin.gz"
+	cat "$out/u-boot-nodtb.bin.gz" \
+		"$out/dts/upstream/src/arm64/qcom/$_dtb.dtb" > "$out/uboot-dtb"
+	mkbootimg --base 0x0 --kernel_offset 0x00008000 --pagesize 4096 \
+		--kernel "$out/uboot-dtb" -o "$out/u-boot.img"
+}
+
+build() {
+	# abuild/pmbootstrap export target CC and flags; U-Boot derives the
+	# target compiler from CROSS_COMPILE and would hand LDFLAGS to ld directly
+	unset CC CFLAGS CPPFLAGS CXXFLAGS LDFLAGS
+	cp "$srcdir/flame-server.config" "$srcdir/flame-lab.config" board/qualcomm/
+
+	# Production env: arm the PMIC watchdog, check for a fastboot request,
+	# plus the commands in flame.env
+	sed -i -e 's/^bootcmd=bootefi bootmgr;/bootcmd=run flame_pmic_wdt; run flame_fastboot_check; bootefi bootmgr;/' \
+		board/qualcomm/qcom-phone.env
+	cat "$srcdir/flame.env" >> board/qualcomm/qcom-phone.env
+	grep -q '^bootcmd=run flame_pmic_wdt; run flame_fastboot_check; bootefi bootmgr;' board/qualcomm/qcom-phone.env || {
+		error "env: bootcmd not patched"
+		return 1
+	}
+	_image "$_out" flame-server.config
+
+	# Lab image (see flame-lab.config): same U-Boot, but fastboot first
+	sed -e 's/^bootcmd=.*/bootcmd=run fastboot; bootefi bootmgr; pause; run menucmd/' \
+		board/qualcomm/qcom-phone.env > board/qualcomm/qcom-phone-lab.env
+	grep -q '^bootcmd=run fastboot;' board/qualcomm/qcom-phone-lab.env || {
+		error "lab env: bootcmd not replaced"
+		return 1
+	}
+	_image "$_lab" flame-server.config flame-lab.config
+}
+
+package() {
+	install -Dm644 "$_out/u-boot.img" \
+		"$pkgdir/usr/share/u-boot/google-flame/u-boot.img"
+	install -Dm644 "$_out/.config" \
+		"$pkgdir/usr/share/u-boot/google-flame/config"
+	install -Dm644 "$_out/dts/upstream/src/arm64/qcom/$_dtb.dtb" \
+		"$pkgdir/usr/share/u-boot/google-flame/$_dtb.dtb"
+}
+
+_lab() {
+	pkgdesc="$pkgdesc (lab image: U-Boot fastboot first, for RAM boot only)"
+	install -Dm644 "$builddir/$_lab/u-boot.img" \
+		"$subpkgdir/usr/share/u-boot/google-flame/u-boot-lab.img"
+	install -Dm644 "$builddir/$_lab/.config" \
+		"$subpkgdir/usr/share/u-boot/google-flame/config-lab"
+}
+
+sha512sums="
+dbc2b4ec71d11c22669402d59f55018bd4b2b5b6443bc0b1d8e99e60624d0db6dd09b9f9f24fd18be5eb68913abd76de7e133e63654970f208c4483729012c3f  u-boot-0c42ac323aea8368b0624e405ded403351022df2.tar.gz
+fbf7dfa60fa98db4b912eb35a3a9c51621a21fa5c6a841f6040469c879a08e1b93c6ba31ae678e0159033077d029ecfa57d9e8bacc82e26f05f8f01fa5488ed0  0001-qcom-phone-boot-Nura-image-from-userdata.patch
+c1f4aced02222812bede56c081cfb1e24d47a4cf888db749ee409dbc53c58f7d99b37074ad800500eada8be65efeeea76fb82cdbf41a60579b0e62cc5e57398b  0002-watchdog-qcom-add-KPSS-watchdog-driver.patch
+626970293a7fc07cef1535fa275f58e69c0d6eff1ba5c0cc02a9c987007777a003070f9083401b4c122323696bc7aa9c769cb17aeb53f4f0e3c1cc996c036415  0003-spmi-msm-v5-ownership-table-and-command-timeout.patch
+dc63c04cf0f5b1f751e7fc92290f8f141d77882a153b4059be12a929f6237e80308cd750d20cb6f25eeab532c28fd3c3f054ba64db33ca7c48aeed1f1d3e0c96  flame-server.config
+423734cd86e733b2230dc2971b0300f44b31b3c56d0fc511bb6d1d160a2aac9fc67f64810dfb7286634df6b74fd44145bae95fc57b3dcb5a63acd3b0ac4c41ea  flame-lab.config
+9e2d43308722cd8fa58ca99d1e0b042e31465d918a71940fffd50f7afd5f692ab4fb6cf92662e45956f225739c07f1fd9e3eff0ef1584a5bd405d6ac9a91ce2d  flame.env
+"

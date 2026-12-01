@@ -1,0 +1,75 @@
+From f8b8ab903779de99de940ee1df5990d9c8784b81 Mon Sep 17 00:00:00 2001
+From: Maxim Shmelov <44088735+MaximShmelyov@users.noreply.github.com>
+Date: Mon, 23 Nov 2026 11:46:10 +0000
+Subject: [PATCH] usb: dwc3: take the gadget pull-up off while no partner is
+ attached
+
+With the role switch at "none" dwc3 stays in device mode (the default)
+with the bound gadget's D+ pull-up on. A USB-C device plugged in then is
+back-powered through its data lines: on google-flame VBUS stays at
+1.44 V, above vSafe0V, so the Type-C port never attaches as a source.
+Report VBUS to the UDC core as absent while the role is "none"; it
+disconnects the pull-up and connects it again for role "device". The
+controller stays in device mode, so the UDC is there at boot.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ drivers/usb/dwc3/core.c | 8 ++++++++
+ drivers/usb/dwc3/core.h | 2 ++
+ drivers/usb/dwc3/drd.c  | 1 +
+ 3 files changed, 11 insertions(+)
+
+diff --git a/drivers/usb/dwc3/core.c b/drivers/usb/dwc3/core.c
+index cb230bf86566..2826b4e63505 100644
+--- a/drivers/usb/dwc3/core.c
++++ b/drivers/usb/dwc3/core.c
+@@ -283,6 +283,14 @@ static void __dwc3_set_mode(struct work_struct *work)
+ 	}
+ 
+ out:
++	/*
++	 * Without a partner, take the D+ pull-up off: it back-powers a device
++	 * that is plugged in, VBUS then stays above vSafe0V and the Type-C port
++	 * cannot attach as a source.
++	 */
++	if (dwc->current_dr_role == DWC3_GCTL_PRTCAP_DEVICE && dwc->gadget)
++		usb_udc_vbus_handler(dwc->gadget, !dwc->role_none);
++
+ 	pm_runtime_put_autosuspend(dwc->dev);
+ 	mutex_unlock(&dwc->mutex);
+ }
+diff --git a/drivers/usb/dwc3/core.h b/drivers/usb/dwc3/core.h
+index 8b12bcd415be..f7be647f413a 100644
+--- a/drivers/usb/dwc3/core.h
++++ b/drivers/usb/dwc3/core.h
+@@ -1056,6 +1056,7 @@ struct dwc3_glue_ops {
+  *		- USBPHY_INTERFACE_MODE_UTMI
+  *		- USBPHY_INTERFACE_MODE_UTMIW
+  * @role_sw: usb_role_switch handle
++ * @role_none: the role switch was last set to "none" (no partner attached)
+  * @role_switch_default_mode: default operation mode of controller while
+  *			usb role is USB_ROLE_NONE.
+  * @usb_psy: pointer to power supply interface.
+@@ -1245,6 +1246,7 @@ struct dwc3 {
+ 	enum usb_phy_interface	hsphy_mode;
+ 	struct usb_role_switch	*role_sw;
+ 	enum usb_dr_mode	role_switch_default_mode;
++	bool			role_none;
+ 
+ 	struct power_supply	*usb_psy;
+ 	struct work_struct	vbus_draw_work;
+diff --git a/drivers/usb/dwc3/drd.c b/drivers/usb/dwc3/drd.c
+index f3e37d383627..70d14de0dede 100644
+--- a/drivers/usb/dwc3/drd.c
++++ b/drivers/usb/dwc3/drd.c
+@@ -469,6 +469,7 @@ static int dwc3_usb_role_switch_set(struct usb_role_switch *sw,
+ 	}
+ 
+ 	dwc3_pre_set_role(dwc, role);
++	dwc->role_none = role == USB_ROLE_NONE;
+ 	dwc3_set_mode(dwc, mode);
+ 	return 0;
+ }
+-- 
+2.45.1.windows.1
+

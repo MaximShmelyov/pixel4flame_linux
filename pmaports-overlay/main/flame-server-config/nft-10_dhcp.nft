@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: MIT
+# pixel4flame_linux (replaces postmarketos-config-nftables): the DHCP server
+# only serves the USB admin link; the phone is a DHCP client on WiFi.
+table inet filter {
+	chain input {
+		iifname "usb*" udp dport bootps accept comment "accept incoming DHCP on usb*"
+	}
+}

@@ -1,0 +1,2 @@
+# Files ci/check-policy.sh skips (shell glob per line). Keep this empty:
+# the public repository has no exceptions.

@@ -1,0 +1,210 @@
+From efa75a062a793c7f6729c01fc897b8c1b672125a Mon Sep 17 00:00:00 2001
+From: Maxim Shmelov <44088735+MaximShmelyov@users.noreply.github.com>
+Date: Fri, 20 Nov 2026 09:47:59 +0000
+Subject: [PATCH 1002/1003] power: supply: qcom_smbx: expose charge control
+ properties
+
+Long-running devices (e.g. a phone used as a server on permanent USB
+power) need userspace to throttle or pause charging based on battery
+temperature, the way vendor thermal daemons do.
+
+Expose:
+- constant_charge_current (rw): fast charge current, may only be lowered
+  below the limit derived from the battery node;
+- constant_charge_current_max (ro): that limit;
+- constant_charge_voltage (ro): float voltage read back from hardware,
+  useful to verify the programmed CV target;
+- charge_behaviour (rw): auto, inhibit-charge (USB input stays on and
+  powers the system, charging is disabled via CHARGING_ENABLE_CMD, as the
+  vendor driver does) and force-discharge (USB input suspended).
+
+The existing writable status property now maps onto charge_behaviour
+(0 -> force-discharge, non-zero -> auto) so both stay consistent.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ drivers/power/supply/qcom_smbx.c | 113 ++++++++++++++++++++++++++++++-
+ 1 file changed, 111 insertions(+), 2 deletions(-)
+
+diff --git a/drivers/power/supply/qcom_smbx.c b/drivers/power/supply/qcom_smbx.c
+index ebe7e2e090e7..896db3e8273a 100644
+--- a/drivers/power/supply/qcom_smbx.c
++++ b/drivers/power/supply/qcom_smbx.c
+@@ -267,6 +267,10 @@ struct smb_init_register {
+  * @base:		Base address for smb registers
+  * @regmap:		Register map
+  * @batt_info:		Battery data from DT
++ * @gen:		Charger generation (SMB2 or SMB5)
++ * @scale:		FV/FCC/ICL register encodings for @gen
++ * @fcc_limit_ua:	Upper bound for the fast charge current (from DT)
++ * @charge_behaviour:	Current charge behaviour set via sysfs
+  * @status_change_work: Worker to handle plug/unplug events
+  * @cable_irq:		USB plugin IRQ
+  * @wakeup_enabled:	If the cable IRQ will cause a wakeup
+@@ -282,6 +286,8 @@ struct smb_chip {
+ 	struct power_supply_battery_info *batt_info;
+ 	enum smb_generation gen;
+ 	const struct smb_scale *scale;
++	int fcc_limit_ua;
++	enum power_supply_charge_behaviour charge_behaviour;
+ 
+ 	struct delayed_work status_change_work;
+ 	int cable_irq;
+@@ -311,6 +317,10 @@ static enum power_supply_property smb_properties[] = {
+ 	POWER_SUPPLY_PROP_HEALTH,
+ 	POWER_SUPPLY_PROP_ONLINE,
+ 	POWER_SUPPLY_PROP_USB_TYPE,
++	POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT,
++	POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT_MAX,
++	POWER_SUPPLY_PROP_CONSTANT_CHARGE_VOLTAGE,
++	POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR,
+ };
+ 
+ static int smb_get_prop_usb_online(struct smb_chip *chip, int *val)
+@@ -480,6 +490,79 @@ static int smb_set_current_limit(struct smb_chip *chip, unsigned int val)
+ 			    val_raw);
+ }
+ 
++static int smb_get_fcc(struct smb_chip *chip, int *ua)
++{
++	unsigned int raw;
++	int rc;
++
++	rc = regmap_read(chip->regmap, chip->base + FAST_CHARGE_CURRENT_CFG,
++			 &raw);
++	if (rc < 0)
++		return rc;
++
++	*ua = (raw & FAST_CHARGE_CURRENT_SETTING_MASK) * chip->scale->fcc_step_ua;
++	return 0;
++}
++
++static int smb_get_fv(struct smb_chip *chip, int *uv)
++{
++	unsigned int raw;
++	int rc;
++
++	rc = regmap_read(chip->regmap, chip->base + FLOAT_VOLTAGE_CFG, &raw);
++	if (rc < 0)
++		return rc;
++
++	*uv = chip->scale->fv_min_uv +
++	      (raw & FLOAT_VOLTAGE_SETTING_MASK) * chip->scale->fv_step_uv;
++	return 0;
++}
++
++/*
++ * auto:            USB input on, charging enabled
++ * inhibit-charge:  USB input on (system runs from USB), charging disabled
++ * force-discharge: USB input suspended, system runs from the battery
++ */
++static int smb_set_charge_behaviour(struct smb_chip *chip,
++				    enum power_supply_charge_behaviour behaviour)
++{
++	bool suspend_input, enable_charging;
++	int rc;
++
++	switch (behaviour) {
++	case POWER_SUPPLY_CHARGE_BEHAVIOUR_AUTO:
++		suspend_input = false;
++		enable_charging = true;
++		break;
++	case POWER_SUPPLY_CHARGE_BEHAVIOUR_INHIBIT_CHARGE:
++		suspend_input = false;
++		enable_charging = false;
++		break;
++	case POWER_SUPPLY_CHARGE_BEHAVIOUR_FORCE_DISCHARGE:
++		suspend_input = true;
++		enable_charging = false;
++		break;
++	default:
++		return -EINVAL;
++	}
++
++	rc = regmap_update_bits(chip->regmap, chip->base + CHARGING_ENABLE_CMD,
++				CHARGING_ENABLE_CMD_BIT,
++				enable_charging ? CHARGING_ENABLE_CMD_BIT : 0);
++	if (rc < 0)
++		return rc;
++
++	rc = regmap_update_bits(chip->regmap, chip->base + USBIN_CMD_IL,
++				USBIN_SUSPEND_BIT,
++				suspend_input ? USBIN_SUSPEND_BIT : 0);
++	if (rc < 0)
++		return rc;
++
++	chip->charge_behaviour = behaviour;
++	power_supply_changed(chip->chg_psy);
++	return 0;
++}
++
+ static int smb_set_fcc(struct smb_chip *chip, int ua)
+ {
+ 	if (ua < 0 || (u32)ua > chip->scale->fcc_max_ua) {
+@@ -729,6 +812,16 @@ static int smb_get_property(struct power_supply *psy,
+ 		return smb_get_prop_health(chip, &val->intval);
+ 	case POWER_SUPPLY_PROP_USB_TYPE:
+ 		return smb_apsd_get_charger_type(chip, &val->intval);
++	case POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT:
++		return smb_get_fcc(chip, &val->intval);
++	case POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT_MAX:
++		val->intval = chip->fcc_limit_ua;
++		return 0;
++	case POWER_SUPPLY_PROP_CONSTANT_CHARGE_VOLTAGE:
++		return smb_get_fv(chip, &val->intval);
++	case POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR:
++		val->intval = chip->charge_behaviour;
++		return 0;
+ 	default:
+ 		dev_err(chip->dev, "invalid property: %d\n", psp);
+ 		return -EINVAL;
+@@ -743,10 +836,19 @@ static int smb_set_property(struct power_supply *psy,
+ 
+ 	switch (psp) {
+ 	case POWER_SUPPLY_PROP_STATUS:
+-		return regmap_update_bits(chip->regmap, chip->base + USBIN_CMD_IL,
+-					  USBIN_SUSPEND_BIT, !val->intval);
++		/* Legacy knob: 0 suspends the USB input, non-zero restores it */
++		return smb_set_charge_behaviour(chip, val->intval ?
++				POWER_SUPPLY_CHARGE_BEHAVIOUR_AUTO :
++				POWER_SUPPLY_CHARGE_BEHAVIOUR_FORCE_DISCHARGE);
+ 	case POWER_SUPPLY_PROP_CURRENT_MAX:
+ 		return smb_set_current_limit(chip, val->intval);
++	case POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT:
++		/* Userspace may only lower the charge current below the DT limit */
++		if (val->intval < 0 || val->intval > chip->fcc_limit_ua)
++			return -EINVAL;
++		return smb_set_fcc(chip, val->intval);
++	case POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR:
++		return smb_set_charge_behaviour(chip, val->intval);
+ 	default:
+ 		dev_err(chip->dev, "No setter for property: %d\n", psp);
+ 		return -EINVAL;
+@@ -759,6 +861,8 @@ static int smb_property_is_writable(struct power_supply *psy,
+ 	switch (psp) {
+ 	case POWER_SUPPLY_PROP_STATUS:
+ 	case POWER_SUPPLY_PROP_CURRENT_MAX:
++	case POWER_SUPPLY_PROP_CONSTANT_CHARGE_CURRENT:
++	case POWER_SUPPLY_PROP_CHARGE_BEHAVIOUR:
+ 		return 1;
+ 	default:
+ 		return 0;
+@@ -817,6 +921,9 @@ static irqreturn_t smb_handle_wdog_bark(int irq, void *data)
+ static const struct power_supply_desc smb_psy_desc = {
+ 	.name = "SMB2_charger",
+ 	.type = POWER_SUPPLY_TYPE_USB,
++	.charge_behaviours = BIT(POWER_SUPPLY_CHARGE_BEHAVIOUR_AUTO) |
++			     BIT(POWER_SUPPLY_CHARGE_BEHAVIOUR_INHIBIT_CHARGE) |
++			     BIT(POWER_SUPPLY_CHARGE_BEHAVIOUR_FORCE_DISCHARGE),
+ 	.usb_types = BIT(POWER_SUPPLY_USB_TYPE_SDP) |
+ 		     BIT(POWER_SUPPLY_USB_TYPE_CDP) |
+ 		     BIT(POWER_SUPPLY_USB_TYPE_DCP) |
+@@ -1165,6 +1272,8 @@ static int smb_probe(struct platform_device *pdev)
+ 	if (fcc_ua <= 0)
+ 		fcc_ua = DEFAULT_FCC_UA;
+ 	fcc_ua = min_t(int, fcc_ua, chip->scale->fcc_max_ua);
++	chip->fcc_limit_ua = fcc_ua;
++	chip->charge_behaviour = POWER_SUPPLY_CHARGE_BEHAVIOUR_AUTO;
+ 	rc = smb_set_fcc(chip, fcc_ua);
+ 	if (rc < 0)
+ 		return dev_err_probe(chip->dev, rc,

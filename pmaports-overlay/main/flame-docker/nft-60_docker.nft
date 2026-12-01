@@ -1,0 +1,20 @@
+#!/usr/sbin/nft -f
+# SPDX-License-Identifier: MIT
+# Docker on the flame server. postmarketos-config-nftables-docker
+# (51_docker.nft) only lets "docker*" interfaces through. User-defined
+# networks (docker compose) use "br-*" bridges, and published ports arrive
+# from wlan0/usb0 as forwarded, DNAT-ed connections; the forward chain of
+# /etc/nftables.nft has policy drop, so both need an accept here.
+# Docker's own iptables-nft rules (table ip filter) still apply after this.
+table inet filter {
+	chain forward {
+		iifname "br-*" accept \
+		comment "Allow outgoing traffic from user-defined Docker networks"
+
+		oifname "docker*" ct status dnat accept \
+		comment "Allow published ports on the default Docker bridge"
+
+		oifname "br-*" ct status dnat accept \
+		comment "Allow published ports on user-defined Docker networks"
+	}
+}

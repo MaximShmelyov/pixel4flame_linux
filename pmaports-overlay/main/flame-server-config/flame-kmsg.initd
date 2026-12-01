@@ -1,0 +1,31 @@
+#!/sbin/openrc-run
+# SPDX-License-Identifier: MIT
+# Kernel log on disk (see /usr/sbin/flame-kmsg). On shutdown stop() only writes
+# the "clean stop" line: the daemon keeps logging until killprocs, which sends
+# SIGTERM and SIGKILL back to back and leaves it no time to write anything.
+# "before" makes it stop after the services named there.
+
+description="Keep the kernel log of every boot on disk"
+command="/usr/sbin/flame-kmsg"
+command_background=true
+pidfile="/run/${RC_SVCNAME}.pid"
+
+depend() {
+	need localmount
+	after bootmisc
+	before networking flame-watchdog flame-watchdog.pmic
+}
+
+stop() {
+	local log up
+	if [ "$RC_RUNLEVEL" != shutdown ]; then
+		default_stop
+		return
+	fi
+	log=$(cat /run/flame-kmsg.path 2>/dev/null)
+	[ -f "$log" ] || return 0
+	read -r up _ < /proc/uptime
+	ebegin "Marking the orderly shutdown in $log"
+	echo "flame-kmsg [$up] shutdown: clean stop" >> "$log" && fsync "$log"
+	eend 0
+}

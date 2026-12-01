@@ -1,0 +1,93 @@
+#!/sbin/openrc-run
+# SPDX-License-Identifier: MIT
+# Pet the hardware watchdog (qcom-wdt). If userspace hangs for longer than
+# WATCHDOG_TIMEOUT the SoC resets.
+#
+# "rc-service flame-watchdog stop" disarms it: busybox watchdog writes the
+# magic close character on SIGTERM. On shutdown and reboot this service stops
+# first ("after *") and kills the daemon with SIGKILL instead. The watchdog
+# stays armed, so a shutdown that hangs for longer than WATCHDOG_TIMEOUT
+# resets the board. The kernel pings once when the device is closed without
+# the magic character ("watchdog did not stop!"), so the whole shutdown gets
+# WATCHDOG_TIMEOUT from that point (tested 2026-11-20: a killed daemon reset
+# a healthy board after about 30 s). It cannot catch
+# every hang: stopping the modem DSP under ath10k_snoc froze the board with
+# the watchdog armed and no reset (see flame-modem).
+#
+# No supervise-daemon: it would respawn the killed daemon. If the daemon dies
+# the board resets after WATCHDOG_TIMEOUT, which is what a watchdog is for.
+#
+# flame-watchdog.pmic (a symlink to this script, conf.d/flame-watchdog.pmic)
+# pets the PMIC watchdog (pm8916-wdt on the PM8150 PON, kernel r104+). It
+# resets the board from the PMIC: on 2026-11-21 it reset a board whose modem
+# DSP was stopped under ath10k_snoc with the APSS watchdog disarmed.
+
+description="Hardware watchdog daemon"
+command="/sbin/watchdog"
+command_background=true
+pidfile="/run/${RC_SVCNAME}.pid"
+
+depend() {
+	need dev
+	after *
+}
+
+# The /dev node of the watchdog bound to $WATCHDOG_DRIVER
+watchdog_by_driver() {
+	local w
+	for w in /sys/class/watchdog/watchdog*; do
+		[ "$(basename "$(readlink "$w/device/driver" 2>/dev/null)")" = "$1" ] || continue
+		echo "/dev/${w##*/}"
+		return 0
+	done
+	return 1
+}
+
+start_pre() {
+	local dev="${WATCHDOG_DEV:-/dev/watchdog0}" n=0
+	if [ -n "$WATCHDOG_DRIVER" ]; then
+		# The driver may be a module that udev is still loading
+		until dev=$(watchdog_by_driver "$WATCHDOG_DRIVER"); do
+			if [ "$n" -ge 10 ]; then
+				eerror "no watchdog bound to $WATCHDOG_DRIVER"
+				return 1
+			fi
+			sleep 1
+			n=$((n + 1))
+		done
+	fi
+	if [ ! -c "$dev" ]; then
+		eerror "watchdog device $dev not found"
+		return 1
+	fi
+	command_args="-F -T ${WATCHDOG_TIMEOUT:-30} -t ${WATCHDOG_INTERVAL:-10} $dev"
+}
+
+start_post() {
+	# The OOM killer must never take the watchdog daemon
+	local pid
+	pid=$(cat "$pidfile" 2>/dev/null) || return 0
+	echo -1000 > "/proc/$pid/oom_score_adj" 2>/dev/null
+	return 0
+}
+
+stop() {
+	local s
+	if [ "$RC_RUNLEVEL" = shutdown ] && yesno "${WATCHDOG_ARMED_SHUTDOWN:-YES}"; then
+		# Services that may legitimately take long to stop (containers with
+		# their stop timeouts) stop first, while the daemon still pings.
+		# Their own retry schedules and the timeout here bound the wait.
+		for s in $WATCHDOG_STOP_FIRST; do
+			service_started "$s" || continue
+			echo "<5>$RC_SVCNAME: stopping $s before arming" > /dev/kmsg 2>/dev/null
+			timeout "${WATCHDOG_STOP_FIRST_TIMEOUT:-90}" rc-service "$s" stop
+		done
+		ebegin "Leaving the hardware watchdog armed for the shutdown (${WATCHDOG_TIMEOUT:-30}s)"
+		start-stop-daemon --stop --quiet --pidfile "$pidfile" --signal KILL
+		echo "<5>$RC_SVCNAME: shutdown, watchdog left armed (${WATCHDOG_TIMEOUT:-30}s)" \
+			> /dev/kmsg 2>/dev/null
+		eend 0
+	else
+		default_stop
+	fi
+}
