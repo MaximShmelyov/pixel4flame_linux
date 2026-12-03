@@ -61,8 +61,10 @@ jobs:
           {
             echo "<!doctype html><meta charset=utf-8><title>pixel4flame_linux apk repository</title>"
             echo "<h1>pixel4flame_linux apk repository</h1>"
-            echo "<p>Packages of release $TAG for postmarketOS $channel, aarch64."
-            echo "The image lists this repository in /etc/apk/repositories:</p>"
+            echo "<p>Packages of release $TAG for postmarketOS $channel, aarch64:"
+            echo "<a href=\"$channel/aarch64/\">$channel/aarch64/</a>.</p>"
+            echo "<p>The image lists this repository in /etc/apk/repositories"
+            echo "(apk reads <code>&lt;line&gt;/aarch64/APKINDEX.tar.gz</code>):</p>"
             echo "<pre>$url/$channel</pre>"
             for k in site/keys/*.rsa.pub; do
               echo "<p>Signing key: <a href=\"keys/${k##*/}\">${k##*/}</a>, SHA-256 $(sha256sum < "$k" | cut -d' ' -f1)</p>"
@@ -70,6 +72,28 @@ jobs:
             echo "<p>Source and releases:"
             echo "<a href=\"https://github.com/$GITHUB_REPOSITORY\">github.com/$GITHUB_REPOSITORY</a>.</p>"
           } > site/index.html
+          # Pages has no directory listings: an index.html in every directory
+          # (the repository line in /etc/apk/repositories is a link people follow)
+          listing() { # <dir> <title> <link up>
+            {
+              echo "<!doctype html><meta charset=utf-8><title>$2</title>"
+              echo "<h1>$2</h1><p><a href=\"$3\">up</a></p><table>"
+              echo "<tr><th align=left>File</th><th align=right>Bytes</th><th align=left>SHA-256</th></tr>"
+              for f in "$1"/*; do
+                n="${f##*/}"
+                [ "$n" != index.html ] || continue
+                if [ -d "$f" ]; then
+                  echo "<tr><td><a href=\"$n/\">$n/</a></td><td></td><td></td></tr>"
+                else
+                  echo "<tr><td><a href=\"$n\">$n</a></td><td align=right>$(stat -c %s "$f")</td><td><code>$(sha256sum < "$f" | cut -d' ' -f1)</code></td></tr>"
+                fi
+              done
+              echo "</table>"
+            } > "$1/index.html"
+          }
+          listing "site/$channel/aarch64" "$channel/aarch64 ($TAG)" ../
+          listing "site/$channel" "$channel" ../
+          listing site/keys "Signing keys" ../
           ls -lR site
 
       - uses: actions/upload-pages-artifact@v3
