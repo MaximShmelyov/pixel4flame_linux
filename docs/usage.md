@@ -93,9 +93,20 @@ board. The network counts only once it has worked in this boot:
   answers ping, iwd is restarted;
 - after 15 minutes the phone is reset.
 
-So with the router off, the phone reboots once, not in a loop. Thresholds
-are in `/etc/conf.d/flame-health`; `NET_RESTART_AFTER=0` and
-`NET_REBOOT_AFTER=0` switch the network steps off.
+So with the router off, the phone reboots once, not in a loop.
+
+While the network check passes, `flame-health` also counts the broadcast
+and multicast frames that arrive on `wlan0` (an nftables counter in the
+table `netdev flame_health`). Wi-Fi sometimes stops receiving them
+([hardware.md](hardware.md#known-problems), problem 10), and then other
+devices cannot find the phone:
+- after 15 minutes without any, a `warning` alert;
+- after 30 minutes the phone is reset, but not if the previous boot ended
+  the same way (then a `crit` alert only).
+
+Thresholds are in `/etc/conf.d/flame-health`; `NET_RESTART_AFTER=0` and
+`NET_REBOOT_AFTER=0` switch the network steps off, `BCAST_ALERT_AFTER=0`
+and `BCAST_REBOOT_AFTER=0` the Wi-Fi frame steps.
 
 ## Charging
 

@@ -11,3 +11,9 @@ LOCAL_FAILS="4"
 NET_RESTART_AFTER="300"
 NET_REBOOT_AFTER="900"
 NET_IF="wlan0"
+# Wi-Fi group frames (broadcast, multicast) on NET_IF, counted while the
+# network check passes: alert after BCAST_ALERT_AFTER seconds without any,
+# trip the watchdogs after BCAST_REBOOT_AFTER (not twice in a row). A busy
+# home network has hundreds per minute. 0 disables the step.
+BCAST_ALERT_AFTER="900"
+BCAST_REBOOT_AFTER="1800"

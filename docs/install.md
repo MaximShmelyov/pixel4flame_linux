@@ -33,11 +33,18 @@ sha256sum -c SHA256SUMS --ignore-missing
 xz -d google-flame.img.xz
 ```
 
-Windows: compare `Get-FileHash google-flame.img.xz` and `Get-FileHash
-u-boot.img` with the lines in `SHA256SUMS`, then unpack the `.xz` with
-7-Zip.
+Windows (PowerShell, in the download folder):
 
-The unpacked `google-flame.img` is about 1.5 GB. The root file system
+```powershell
+Get-FileHash google-flame.img.xz, u-boot.img | Format-Table Hash, Path
+Select-String -Path SHA256SUMS -Pattern 'google-flame.img.xz|u-boot.img$'
+```
+
+The hashes must match the lines from `SHA256SUMS` (PowerShell prints them
+in upper case). Then unpack `google-flame.img.xz` with 7-Zip ("Extract
+here").
+
+The unpacked `google-flame.img` is the file for step 5, about 1.5 GB. The root file system
 grows to fill the `userdata` partition (about 48 GB) on the first boot.
 
 ## 2. Prepare Android
@@ -80,9 +87,12 @@ touched.
 fastboot flash userdata google-flame.img
 ```
 
-The image holds its own partition table: a FAT boot partition with
-systemd-boot, the kernel and the device tree, and an ext4 root partition.
-`fastboot` splits the upload into chunks by itself.
+`google-flame.img` is the file unpacked in step 1. The image holds its
+own partition table: a FAT boot partition with systemd-boot, the kernel
+and the device tree, and an ext4 root partition. `fastboot` first prints
+`Invalid sparse file format at header magic`: that is expected for a
+plain image, which `fastboot` then splits into sparse chunks by itself.
+Each `Sending` and `Writing` line must end in `OKAY`.
 
 ## 6. Test boot from RAM
 
@@ -133,7 +143,12 @@ Every setting also has an option for scripts and later changes; see
 Before turning off the password login, open a second terminal and check
 that the key works: `ssh user@172.16.42.1`. After a reboot with the
 country set, the Wi-Fi address is in `ip -4 addr show wlan0`; reserve it
-on your router.
+on your router. The Wi-Fi MAC address is new with every install, so after
+a reinstall the reservation has to be made again.
+
+If the phone does not answer over Wi-Fi from your computer while the USB
+login works, see problem 10 in the
+[known problems](hardware.md#known-problems): a reboot fixes it.
 
 ## 9. Make U-Boot permanent
 

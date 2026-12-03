@@ -21,6 +21,16 @@
 # network was healthy at least once in this boot: with the router off, the
 # phone reboots once, not in a loop.
 #
+# Wi-Fi group frames: on 2026-12-03 a boot received no broadcast or
+# multicast frames on wlan0 (ath10k "failed to install key", -110). The
+# gateway ping still worked, but peers that start with ARP could not reach
+# the phone; a reboot fixed it. An nftables netdev counter (table
+# netdev flame_health, added here, again after an nftables reload) counts
+# them; while the network check passes and the count stays still, an alert
+# goes out after BCAST_ALERT_AFTER seconds and the watchdogs are tripped
+# after BCAST_REBOOT_AFTER, unless the previous boot ended that way (then
+# only an alert: no reboot loop).
+#
 # Test: touch /run/flame-health.fail makes the local check fail.
 
 . /usr/lib/flame/common.sh
@@ -34,9 +44,12 @@ LOCAL_FAILS="${LOCAL_FAILS:-4}"
 NET_RESTART_AFTER="${NET_RESTART_AFTER:-300}"
 NET_REBOOT_AFTER="${NET_REBOOT_AFTER:-900}"
 NET_IF="${NET_IF:-wlan0}"
+BCAST_ALERT_AFTER="${BCAST_ALERT_AFTER:-900}"
+BCAST_REBOOT_AFTER="${BCAST_REBOOT_AFTER:-1800}"
 PETTERS="${PETTERS:-flame-watchdog flame-watchdog.pmic}"
-RUN=/run/flame-health
-STAMP=/var/lib/flame/health.stamp
+RUN="${FLAME_HEALTH_RUN:-/run/flame-health}"
+STAMP="${FLAME_HEALTH_STAMP:-/var/lib/flame/health.stamp}"
+BCAST_MARK="${STAMP%/*}/health-bcast-reboot"
 
 kmsg() {
 	# /dev/kmsg does not block on a stuck file system or syslog
@@ -56,6 +69,23 @@ check_net() {
 	gw=$(ip -4 route show default 2>/dev/null | awk '{print $3; exit}')
 	[ -n "$gw" ] || return 1
 	ping -c 1 -W 3 "$gw" >/dev/null 2>&1 || ping -c 1 -W 3 "$gw" >/dev/null 2>&1
+}
+
+# Group-addressed frames received on NET_IF (empty: no counter yet)
+bcast_count() {
+	timeout 10 nft list chain netdev flame_health rx 2>/dev/null |
+		sed -n 's/.*counter packets \([0-9]*\).*/\1/p' | head -n 1
+}
+
+bcast_setup() {
+	timeout 10 nft -f - 2>/dev/null <<-EOF
+	table netdev flame_health {
+		chain rx {
+			type filter hook ingress device "$NET_IF" priority 0; policy accept;
+			meta pkttype { broadcast, multicast } counter
+		}
+	}
+	EOF
 }
 
 # run_check <name>: start check_<name> in the background unless the last one
@@ -92,7 +122,13 @@ trip() {
 
 mkdir -p "$RUN" "${STAMP%/*}"
 lfail=0 net_seen=0 net_down=0 net_restarted=0
-flame_log info "started: interval ${INTERVAL}s, local trip after $LOCAL_FAILS failures, network ${NET_RESTART_AFTER}s/${NET_REBOOT_AFTER}s"
+bcast_last="" bcast_quiet=0 bcast_alerted=0 bcast_rebooted=0
+# The previous boot was reset for missing group frames: this one only alerts
+if [ -e "$BCAST_MARK" ]; then
+	bcast_rebooted=1
+	rm -f "$BCAST_MARK"
+fi
+flame_log info "started: interval ${INTERVAL}s, local trip after $LOCAL_FAILS failures, network ${NET_RESTART_AFTER}s/${NET_REBOOT_AFTER}s, Wi-Fi group frames ${BCAST_ALERT_AFTER}s/${BCAST_REBOOT_AFTER}s"
 while :; do
 	run_check local
 	run_check net
@@ -112,6 +148,34 @@ while :; do
 	if [ "$n" = ok ]; then
 		[ "$net_down" -eq 0 ] || flame_log notice "network ok again after ${net_down}s"
 		net_seen=1 net_down=0 net_restarted=0
+		if [ "$BCAST_ALERT_AFTER" -gt 0 ] || [ "$BCAST_REBOOT_AFTER" -gt 0 ]; then
+			c=$(bcast_count)
+			if [ -z "$c" ]; then
+				bcast_setup
+				c=$(bcast_count)
+			fi
+			if [ -z "$c" ] || [ "$c" != "$bcast_last" ]; then
+				[ "$bcast_alerted" -eq 0 ] ||
+					flame_log notice "Wi-Fi group frames arrive again after ${bcast_quiet}s"
+				bcast_last="$c" bcast_quiet=0 bcast_alerted=0
+			else
+				bcast_quiet=$((bcast_quiet + INTERVAL))
+				if [ "$BCAST_ALERT_AFTER" -gt 0 ] && [ "$bcast_alerted" -eq 0 ] &&
+					[ "$bcast_quiet" -ge "$BCAST_ALERT_AFTER" ]; then
+					bcast_alerted=1
+					flame_alert warning "no broadcast or multicast frames on $NET_IF for ${bcast_quiet}s: new peers cannot reach the phone (ARP); a reboot fixes it"
+				fi
+				if [ "$BCAST_REBOOT_AFTER" -gt 0 ] && [ "$bcast_quiet" -ge "$BCAST_REBOOT_AFTER" ]; then
+					if [ "$bcast_rebooted" -eq 0 ]; then
+						date +%s > "$BCAST_MARK"
+						trip "no broadcast or multicast frames on $NET_IF for ${bcast_quiet}s"
+					elif [ "$bcast_alerted" -lt 2 ]; then
+						bcast_alerted=2
+						flame_alert crit "still no broadcast or multicast frames on $NET_IF after ${bcast_quiet}s; not rebooting again (the previous boot ended the same way)"
+					fi
+				fi
+			fi
+		fi
 	elif [ "$net_seen" -eq 1 ]; then
 		net_down=$((net_down + INTERVAL))
 		[ $((net_down % 300)) -ne 0 ] || kmsg 4 "network check $n for ${net_down}s"

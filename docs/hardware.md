@@ -135,3 +135,20 @@ is in the enclosure.
    (`Data role mismatch`) until the hub was replugged.
 9. **Syslog is kept in RAM** and lost on a hang; the kernel log of every
    boot is on disk ([usage.md](usage.md#logs)).
+10. **Wi-Fi sometimes receives no broadcast or multicast frames.** Seen
+    once, on 2026-12-03, in the first boot after a fresh install: the
+    phone was connected (WPA2-Personal + FT) and could ping the gateway,
+    but an nftables counter on `wlan0` saw no broadcast frame and nothing
+    from a laptop on the same access point. Devices that start with ARP
+    (a laptop opening SSH) could not reach the phone; devices the phone
+    had talked to first could. Reconnecting Wi-Fi did not help, a reboot
+    did. On the reconnect the kernel logged `ath10k_snoc: failed to
+    install key ... -110` (a firmware command timed out). The cause is
+    unknown. `flame-health` counts these frames and, after 30 minutes
+    without any, resets the phone once
+    ([usage.md](usage.md#watchdogs-and-the-health-check)).
+11. **The Wi-Fi MAC address changes with every install.** `ath10k` logs
+    `invalid MAC address; choosing random` at every boot, yet the address
+    stayed the same across reboots of one install and differed between
+    two installs (2026-12-01 and 2026-12-03). Why it stays is not known.
+    Reserve the address on the router again after reinstalling.

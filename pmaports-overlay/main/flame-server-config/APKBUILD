@@ -5,11 +5,13 @@
 maintainer="Maxim Shmelov <44088735+MaximShmelyov@users.noreply.github.com>"
 pkgname=flame-server-config
 pkgver=1
-pkgrel=32
+pkgrel=33
 pkgdesc="Headless server configuration for Google Pixel 4 (google-flame)"
 url="https://github.com/MaximShmelyov/pixel4flame_linux"
 arch="noarch"
 license="MIT"
+# pam-rundir makes /run/user/<uid> at login; without it the OpenRC user
+# session that pam_openrc starts (user.<name>) fails and shows in rc-status
 depends="
 	busybox-openrc
 	ca-certificates
@@ -19,6 +21,7 @@ depends="
 	iwd-openrc
 	nftables
 	openresolv
+	pam-rundir
 	wireless-regdb
 	"
 # Owns three of the pmOS firewall snippets (see nft-*.nft)
@@ -140,9 +143,9 @@ c7ec561dfc133e7b08153a2c7dffd6b178dd7f54b00a3d04a959ceae03d41fe6167befb236130def
 9e317477839b4645f36424c46a54f53415060819915b6c9c1b201e4c98c2d854ec2b3f1b454da0e78ffef25cdc1d0ce42cf21d010d310af8557c57f29452779c  flame-update.sh
 196e0de4fc5d7295e923a5dd35dfcb77e089e0c2d94f83d2be6bdf7be7acb647c59788487313fd98af628ca1421288369d4f58c59015166ef502453a611262dd  periodic-update-check
 0d87d2ab066844bfa774ea6b95ea136ccaef8c513462c229afb3f7ba9b0cefd34c48e85d593dc357846635a88a99cee37ab5778e3406e6f239bf683cd2069ed0  kernel-cmdline-watchdog.conf
-593cfced2a7af2b345aa3cdec1702bf2bb580a3bddfd14d71d1d7be86146c88f3a8de97bc3bb17825cd5375f92ceac913186e45635b80ba3641efb0d297a20ce  flame-health.sh
+d6be092b308bd6314113bcc815da33ec29a60a04f61597d20476747a7652d880e7346783097889a08fa90d048037887e03ddd8d23fdac73fb521496d18e6c590  flame-health.sh
 b5470a61070482caea38d2d1e09a1c00aa6383a8ee38e6a2231ff1fa4e7c572aa26973e197973cff274e61cbe415a3cda8bce127c7c8b091700679086f131447  flame-health.initd
-a8ad09b68b1e2e57b2a0826d7e0dcf703c3e118f026e92dd51cce08fa2f746feee5bc69ff0e864bd5e5515b417ba1a1c159062be813d463caedf6ea06e0ff190  flame-health.confd
+caad44a08acc3cfac6506bd8192f7bb21da4726afb684260cf17b48e4d1b13f058c9cd7e0cf006a51ff785f84a6114f0de5124a963f946339eeb26263fc1086b  flame-health.confd
 6492bb7af80c6551aaf531764f0a1cd57de972d022784e6c7a06ad03c543d77517e0271b079b80a4295e77819e2a29dfab1aaa0e38bb5536fa0cd5acb60a74bc  flame-kmsg.sh
 4712f99e1b8b555c2ba51e45aa38f0646f5a9bd3391ad8208b5efeebf82764827f7a015475fbf9bbff559a4e451dd3213381eacb046c300a2133570bf5f7b56f  flame-kmsg.initd
 8a4dfe7ad55d1277b49a9ae35bad16fd7b9359bdb17dc1fe4ab1f0822c50051e25d2b82d2d977d0df90466eb0d99c1f8dd724a4ebf09be7c27d41fb6ef630331  flame-kmsg.confd
