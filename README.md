@@ -1,4 +1,4 @@
-# pixel4flame_linux
+# pixel4flame_linux: Google Pixel 4 as a headless Linux server
 
 Turns a Google Pixel 4 (`flame`) into a small headless Linux server that
 runs 24/7 on the charger: SSH over Wi-Fi, Docker containers, no Android.
